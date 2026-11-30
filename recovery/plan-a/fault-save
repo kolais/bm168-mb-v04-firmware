@@ -1,0 +1,80 @@
+#!/bin/sh
+# Keep a short record of a fault across power-off:
+#
+#   fault-save WHAT...
+#
+# The logs live in RAM and are gone when the ignition is switched off, which
+# in a car is usually before anyone can ask for them (2026-11-25: a launcher
+# that died and a CarPlay session that ended, both without a trace). So when
+# the launcher ends unasked (plana-up.sh) or a CarPlay session does
+# (launcherd), the last lines of what the unit said are written to the state
+# partition: /mnt/state/autotop/faults/fault-NNNN.txt, the newest five kept.
+# Read them over the developer shell, or in the logs the update page gives.
+#
+# What goes in: the launcher's own log (event codes; it never holds names,
+# addresses or PINs), the MCU link's log, and the kernel's messages. Not the
+# vendor's CarPlay and Bluetooth logs, which name phones.
+#
+# At most one record a minute, so that a fault that repeats cannot wear the
+# flash. Exit 0 kept, 1 not (a line says why).
+B=${B:-/bin/busybox}
+STATE=${STATE:-/mnt/state}
+D=$STATE/autotop/faults
+T=${T:-/tmp}
+KEEP=5
+say() { echo "fault-save: $*"; }
+up() { $B cut -d. -f1 /proc/uptime 2> /dev/null || echo 0; }
+
+[ -n "${FAULT_SAVE_TEST:-}" ] || $B grep -q " $STATE ubifs " /proc/mounts || { say 'no state partition'; exit 1; }
+now=$(up)
+last=$($B cat $T/fault-save.last 2> /dev/null || echo -999)
+[ $((now - last)) -lt 60 ] && [ -z "${FAULT_SAVE_NOW:-}" ] && { say 'one was kept less than a minute ago'; exit 1; }
+echo $now > $T/fault-save.last
+
+new=$T/fault-save.$$
+{
+    echo "fault: $*"
+    echo "uptime $now s; app $(/opt/autotop/app-slot status 2> /dev/null | $B head -n 1)"
+    for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:120 mcu.log:30; do
+        [ -f $T/${f%:*} ] || continue
+        echo "== ${f%:*} (last ${f#*:} lines)"
+        $B tail -n ${f#*:} $T/${f%:*}
+    done
+    echo '== kernel (last 60 lines)'
+    $B dmesg 2> /dev/null | $B tail -n 60
+} 2>&1 | $B tail -c 28000 > $new
+
+# The partition is read-only except while one of us writes (the same lock as state-save).
+if [ -z "${FAULT_SAVE_TEST:-}" ]; then
+    n=0
+    until $B mkdir /tmp/state-save.lock 2> /dev/null; do
+        n=$((n + 1))
+        [ $n -gt 20 ] && { $B rm -f $new; say 'the state partition is busy'; exit 1; }
+        $B sleep 1
+    done
+    $B mount -o remount,rw $STATE || { $B rmdir /tmp/state-save.lock; $B rm -f $new; say 'remount failed'; exit 1; }
+fi
+$B mkdir -p $D
+top=0
+for f in $D/fault-*.txt; do
+    [ -f "$f" ] || continue
+    k=${f##*/fault-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
+    case "$k" in '' | *[!0-9]*) continue ;; esac
+    [ $k -gt $top ] && top=$k
+done
+name=$(printf 'fault-%04d.txt' $((top + 1)))
+$B cp $new $D/$name.new && $B mv $D/$name.new $D/$name
+rc=$?
+for f in $D/fault-*.txt; do
+    [ -f "$f" ] || continue
+    k=${f##*/fault-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
+    case "$k" in '' | *[!0-9]*) continue ;; esac
+    [ $k -le $((top + 1 - KEEP)) ] && $B rm -f "$f"
+done
+if [ -z "${FAULT_SAVE_TEST:-}" ]; then
+    $B sync
+    $B mount -o remount,ro $STATE
+    $B rmdir /tmp/state-save.lock
+fi
+$B rm -f $new
+[ $rc = 0 ] && say "kept as $name" || { say 'not written'; exit 1; }

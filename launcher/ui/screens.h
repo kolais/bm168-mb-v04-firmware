@@ -24,9 +24,16 @@ enum ui_sound {
  * connected to it (owner, 2026-11-23). */
 enum ui_bt { UI_BT_OFF, UI_BT_ON, UI_BT_LINKED };
 
+/* The car's driver profile, as the top band shows it on every screen: a
+ * person and the profile's number, or the word "Guest"; no mark while the
+ * car has not said which (owner, 2026-11-30: the profile is told here and
+ * nowhere else; settings that follow the driver are this profile's). */
+#define UI_PROFILE_GUEST -1
+
 struct ui_rail {
 	const char *clock;	/* "14:32" */
 	enum ui_bt bt;		/* the Bluetooth mark */
+	int profile;		/* 1-3, UI_PROFILE_GUEST, or 0: not known */
 	int rhd;		/* the driver sits on the right: the cog's side, and the tiles' */
 	int cog_shown;		/* Home: the Settings cog at the bottom of the driver's side */
 	int cog_focus;		/* the knob is on the cog */
@@ -45,8 +52,8 @@ void ui_frame_layer(enum ui_layer l);
 enum ui_layer ui_frame_layer_now(void);
 void ui_frame_rail(const struct ui_rail *r);
 /* The content area, emptied: the whole screen. The frame draws on top of
- * it: Wi-Fi, Bluetooth and the clock at the right of the top band on every
- * screen, and on Home the Settings cog under the tiles on the driver's
+ * it: the driver profile, Bluetooth and the clock at the right of the top
+ * band on every screen, and on Home the Settings cog under the tiles on the driver's
  * side. The status, the last tile and the cog end on one line, 32px from
  * the edge (owner, 2026-11-22: no empty strip). There is no Back on the
  * screen: a list ends in a "Back" row, a waiting screen has "Cancel", and
@@ -58,7 +65,9 @@ int ui_frame_rhd(void);
 #define UI_COG 60
 #define UI_COG_Y 410		/* under the tiles, which end at 384: its ring stays 19px clear of them */
 #define UI_EDGE T_SPACE_5	/* the status, the tiles and the cog end this far from the screen's edge */
-#define UI_BAR_STATUS 164	/* the clock, at the right of a fixed width (two marks stood before it once) */
+#define UI_BAR_STATUS 164	/* Bluetooth and the clock, at the right of a fixed width */
+#define UI_BAR_PROFILE 64	/* more, before them, for a profile's number */
+#define UI_BAR_GUEST 128	/* or for "Guest" */
 int ui_frame_head_x(void);	/* where a title starts */
 int ui_frame_head_end(void);	/* where a screen's own things in the band end */
 void ui_frame_cog_bump(void);	/* the knob is on the cog and can go no further */
@@ -69,8 +78,8 @@ int ui_frame_message_shown(void);
 
 /* A header band: the title; returns the band for a chip. */
 lv_obj_t *ui_header(lv_obj_t *content, const char *title);
-enum ui_chip { CHIP_UP, CHIP_IDLE };	/* the CarPlay sign, before the phone's name; a hollow ring, before words */
-void ui_header_chip(lv_obj_t *header, enum ui_chip kind, const char *text);
+/* The band's one chip: a CarPlay session runs, its sign and whose it is. */
+void ui_header_carplay(lv_obj_t *header, const char *phone);
 
 /* ---- Home ---- */
 
@@ -90,8 +99,7 @@ struct ui_phone {
 struct ui_home {
 	const struct ui_phone *phones;
 	int n;
-	enum ui_chip chip;
-	const char *chip_text;	/* "Anna's iPhone connected", "No phone for profile 2", "Guest" */
+	const char *carplay;	/* the phone a CarPlay session runs with: the band's chip; NULL or "" none */
 	int focus;		/* tile with the knob: 0..n-1 a phone, n "Pair a phone", UI_FOCUS_COG */
 };
 

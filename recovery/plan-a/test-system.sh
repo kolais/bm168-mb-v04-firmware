@@ -124,6 +124,25 @@ printf 'mtd6: 06d00000 00020000 "rootfs"\n' > $T/mtd
 sm 0 0 0;  want 'NOT mounted (no partition or no window)' 'no userdata partition'; wantrc 1 'no userdata partition'
 ok '[ ! -s $T/window ] && ! grep -q ubiattach $C/log 2> /dev/null' 'nothing armed or attached without the partition'
 
+# ---- fault-save ----
+F=$T/fs; mkdir -p $F/tmp $F/state
+i=0; while [ $i -lt 300 ]; do echo "line $i of the launcher"; i=$((i + 1)); done > $F/tmp/launcherd.log
+echo 'launcherd ended with 139 at 400 s' > $F/tmp/launcherd-ends.log
+fs() { FAULT_SAVE_TEST=1 STATE=$F/state T=$F/tmp $SH $P/fault-save "$@" > $T/out 2>&1; rc=$?; }
+fs the launcher ended with 139
+want 'kept as fault-0001.txt' 'a first record'; wantrc 0 'a first record'
+ok 'head -n 1 $F/state/autotop/faults/fault-0001.txt | grep -q "^fault: the launcher ended with 139$"' 'it says what happened'
+ok 'grep -q "line 299 of the launcher" $F/state/autotop/faults/fault-0001.txt && ! grep -q "line 100 of the launcher" $F/state/autotop/faults/fault-0001.txt' 'the last lines of the log, not all of it'
+ok 'grep -q "launcherd ended with 139 at 400 s" $F/state/autotop/faults/fault-0001.txt' 'and the list of ends'
+fs again
+want 'less than a minute ago' 'a second within the minute is not kept'; wantrc 1 'a second within the minute'
+ok '[ "$(ls $F/state/autotop/faults | wc -l)" -eq 1 ]' 'still one record'
+k=0; while [ $k -lt 7 ]; do FAULT_SAVE_NOW=1 fs "fault number $k"; k=$((k + 1)); done
+ok '[ "$(ls $F/state/autotop/faults | wc -l)" -eq 5 ]' 'the newest five are kept'
+ok '[ -f $F/state/autotop/faults/fault-0008.txt ] && [ ! -f $F/state/autotop/faults/fault-0003.txt ] && [ -f $F/state/autotop/faults/fault-0004.txt ]' 'numbered on, the oldest gone'
+ok 'grep -q "^fault: fault number 6$" $F/state/autotop/faults/fault-0008.txt' 'the newest is the last'
+ok '[ -z "$(ls $F/state/autotop/faults | grep -v "^fault-[0-9][0-9][0-9][0-9].txt$")" ]' 'nothing half-written left beside'
+
 kill $(cat $T/dropbear.pid 2> /dev/null) 2> /dev/null
 rm -rf $T
 [ $fails = 0 ] && echo "system scripts: $n checks passed" || echo "system scripts: $fails of $n FAILED"

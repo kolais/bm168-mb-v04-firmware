@@ -4,6 +4,11 @@ Replacement firmware for an aftermarket CarPlay display for BMW built on the
 **BM168-MB-V04** board (Arkmicro ARK1668 SoC, GD32 MCU, 10.25" 1280 × 480
 panel), sold under the AUTOTOP name among others.
 
+![The launcher's Home: the paired phones as tiles](docs/manual/home.png)
+
+The launcher's Home, as the unit draws it. More of its screens are in the
+[user manual](docs/manual.md).
+
 It keeps the vendor's CarPlay and Bluetooth programs, taken from your own
 unit, and replaces what is around them:
 
@@ -12,8 +17,9 @@ unit, and replaces what is around them:
   state area;
 - a new launcher (LVGL): CarPlay first, phones chosen by tile or, with the
   optional MCU patch, by the car's driver profile; a passenger's phone kept
-  off hands-free and off the unit's Wi-Fi; settings; the unit's own name
-  ([user manual](docs/manual.md));
+  off hands-free and off the unit's Wi-Fi; the unit's own name; settings,
+  among them the volumes, an equaliser and what the music does when the car
+  reverses, kept for each driver profile ([user manual](docs/manual.md));
 - app updates over the unit's own Wi-Fi from a phone's browser, signed with
   your key, with an automatic way back if the new one does not start;
 - a rescue stick that reinstalls kernel and root filesystem by itself;

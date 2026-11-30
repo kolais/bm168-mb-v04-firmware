@@ -20,8 +20,9 @@ The launcher is a detour, not a home. The driver's two homes are CarPlay and the
 The car tells the unit which driver profile is active: the profile of the key that unlocked the car, or the one chosen in the BMW menu. A profile can have one phone.
 
 - **A profile with a phone** connects it at ignition, when "Connect at ignition" is on.
-- **A profile without a phone** waits on Home. The header chip says which: hollow ring and "No phone for profile 2". The phone chosen there becomes that profile's phone.
-- **Guest** waits on Home with the chip "Guest". The guest chooses a phone or pairs one; the choice is used for this drive and never kept.
+- **The status says which profile is active**, on every launcher screen: a person and the profile's number, or the word "Guest", before Bluetooth and the clock; no mark while the car has not said. Nothing else on the screen names the profile: no chip on Home, no word in a title (owner, 2026-11-30). The settings that follow the driver are this profile's.
+- **A profile without a phone** waits on Home, and Home says nothing about it: the status has the profile, the tiles the phones. The phone chosen there becomes that profile's phone.
+- **Guest** waits on Home. The guest chooses a phone or pairs one; the choice is used for this drive and never kept.
 - **A profile the car has not announced** is treated as a profile without a phone, except that nothing is remembered.
 - **Changing the profile in the BMW menu while driving**: to a profile with a phone, the unit switches to that phone through Connecting; to Guest, CarPlay ends and Home waits; to a profile without a phone, the running session stays.
 - Choosing another phone on Home while the profile has one is for this drive only. The profile keeps its phone.
@@ -43,10 +44,10 @@ When a new screen is added, decide which row it belongs to first. A knob-led scr
 
 ## Home
 
-- **Top band**, the same on every launcher screen: at the right Wi-Fi, Bluetooth and the clock, and nothing else that is fixed.
+- **Top band**, the same on every launcher screen: at the right the driver profile, Bluetooth and the clock, and nothing else that is fixed.
 - **The cog**: a 60px circle under the tiles on the driver's side, on Home only. The status, the outer edge of the last tile and the cog end on one line, `space-5` from the screen's edge; there is no empty strip beside the tiles.
 - **No Back on the screen.** The driver came here from the BMW picture and leaves with the controller. A "car" button like CarPlay's may be added later.
-- **In the band on Home**: `title-36` "Phones" at the left, and before the Wi-Fi mark one status chip: green disc and "Anna's iPhone connected", or hollow ring and "No phone connected". While Home waits for a choice the hollow-ring chip gives the reason instead: "No phone for profile 2" or "Guest" (see Driver profile).
+- **In the band on Home**: `title-36` "Phones" at the left, and before the status one chip, only while a CarPlay session runs: the CarPlay sign and the phone's name. Without a session there is no chip: the tiles say which phone is which, and the status which profile.
 - **Tiles**: 264 × 320, `radius-lg`, four to a page with `space-3` between them, in reading order, from 64px to 384px down the screen. A page that is not full stands at the driver's side: with right-hand drive its tiles take the last places, above the cog. Each has a 56px phone icon at the top and, at the bottom, the phone's name in `name-28` (two lines at most, then an ellipsis) and one state word in `label-20`.
 - A phone is in exactly one state. When more than one applies, the first in this list wins:
   - **Connected**: CarPlay is linked to it now. The tile is filled `blue`. At most one.
@@ -92,12 +93,12 @@ Settings is a list of four groups; each opens a list. As in the car's own settin
 |---|---|
 | General | Name, Connect at ignition, Offer other phone in CarPlay, Paired phones |
 | Display | Brightness, Steering side, Visual effects |
-| Sound | Media volume, Call volume, Navigation volume, Launcher sounds, Equaliser (Bass, Mid, Treble) |
-| System | System info (Kernel, Processor, Panel, Software update), Developer access (only in an image built with a developer's key; Off unless switched on), Reboot |
+| Sound | Media volume, Call volume, Navigation volume, Music when reversing, Reversing volume, Equaliser (Preset, Bass, Mid, Treble), Launcher sounds, Launcher volume |
+| System | System info (App version, System version, Kernel, Processor, Panel, Software update), Developer access (only in an image built with a developer's key; Off unless switched on), Reboot |
 
 Row kinds:
 
-- **Opens a list**: chevron on the right, no value unless it is a real setting ("Equaliser · Flat").
+- **Opens a list**: chevron on the right, no value unless it is a real setting ("Equaliser · Jazz").
 - **Choice**: the value on the right; a push steps to the next value ("On" → "Off", "Left" → "Right", "Off" → "Actions" → "All"). Use this for two or three values; more than three opens a list.
 - **Amount**: the number, then a minus, a bar and a plus as one tight group at the row's right edge, the arrangement of the car's own tone settings. The columns are fixed from the right (plus 60px, bar 200px, minus 60px, then the number in 120px, right-aligned), so every bar on a screen starts and ends at the same x whatever the label. An amount that runs either side of zero (bass, treble) fills from the middle of the bar and has a centre mark; its number carries its sign ("+2 dB", "−3 dB", "0 dB"). With the knob: push to start adjusting (the row fill deepens to `amber-press`), turn to change, push or Back to keep. With touch: tap minus or plus. The change applies as it is made.
 - **Text**: the current text on the right; a push or tap opens text entry.
@@ -108,6 +109,44 @@ Row kinds:
   - Forgetting a phone: General → Paired phones → the phone → its own list → "Forget this phone" → list "Forget Work iPhone": "Cancel", "Forget now". Afterwards the list of phones returns without it and its tile is gone from Home. Forgetting the connected phone ends its CarPlay session. With no phones left, the list shows one information row, "No phones paired".
 
 "Name" is one text row. It sets the name the unit shows to phones over both Bluetooth and Wi-Fi; there are not two names to keep in step.
+
+### Whose settings
+
+Settings are of two kinds (owner, 2026-11-30), and all of them are kept.
+
+- **The unit's**, the same whoever drives: Name, Steering side, Developer access, Offer other phone in CarPlay, the paired phones and their driver profiles.
+- **The driver's**, one set for each of the car's three profiles: Connect at ignition, Brightness, Visual effects, everything in Sound.
+
+The screens are the same for both kinds and say nothing about it: whose settings are on the screen is told by the profile in the status, and by that alone.
+
+- The profile's settings come into force when the car names the driver, at once: brightness, volumes, the equaliser, the render mode.
+- Until the car has named the driver, the settings of whoever drove last are in force, so nothing jumps a second after ignition. A unit that is never told the profile has one set.
+- A profile's first drive starts from the settings in force when nobody is named.
+- Guest starts from those every time, and what a guest changes lasts for the drive.
+
+### Sound
+
+- **Media volume, Call volume, Navigation volume**: amounts from 0 to 40, a step at a time, as stock's sliders ran; below 31 a step is about a decibel, and 0 is very quiet, not silence. They are levels of the unit's output into the car, under the car's own volume knob. The unit plays at the media volume, at the call volume while a CarPlay call sounds, and at the navigation volume while CarPlay speaks a direction.
+- **Music when reversing**, a choice of three, for the time the car shows its camera or parking view:
+  - "Lower": the unit plays at the **Reversing volume** (as stock did; the row below, an amount from 0 to 40, is live only with this choice).
+  - "Pause": the music is paused, and started again afterwards if it was playing. The level stays.
+  - "No change".
+  A call is never lowered or paused.
+- **Equaliser** shows the preset's name and opens a list: **Preset**, then **Bass**, **Mid**, **Treble**, amounts from −12 to +12 either side of flat (the MCU's steps: a decibel each up to ten, two each beyond).
+  - "Preset" opens a list of five with a check mark on the current one: "Standard" (flat), "Popular" (treble −5), "Classic" (bass −7, mid +3, treble +7), "Jazz" (bass −5, mid +1, treble −5), "Custom". A push chooses and returns; the three bands show what the preset is.
+  - Setting a band by hand makes the preset "Custom", starting from where the bands stood. "Custom" is remembered beside the named ones: choosing it later brings the driver's own bands back.
+  - A change is heard when the hand has rested for about a second, not at every detent (each change is a write of the MCU's flash).
+- **Launcher sounds** ("Off", "Actions", "All") and **Launcher volume**, an amount from 1 to 10 for the launcher's own sounds, three decibels a step, 5 being the level they were made at. It is live unless the sounds are off.
+
+### System info
+
+Information rows that say what runs, then the update:
+
+- **App version**: the version number, when it was built (UTC) and the commit it was built from: "11 · 2026-11-30 21:40 · a1b2c3d". A "+" after the commit means the build had changes that were not committed.
+- **System version**: the system level of the image the unit starts from (what the rescue stick installs).
+- **Kernel**: as the kernel names itself.
+- **Processor**, **Panel**.
+- **Software update** opens the instruction page.
 
 "Connect at ignition" is a choice, "On" or "Off", and ships "On". Off means the unit connects no phone by itself: Home waits behind the BMW picture until the driver brings it in and pushes a tile (see Flow).
 

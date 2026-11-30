@@ -58,19 +58,22 @@ void sample_reset(enum sample_set which)
 	sample.phones = phones;
 	sample.n = sets[which].n;
 	sample.profile_phone = -1;
-	sample.chip = connected ? CHIP_UP : CHIP_IDLE;
-	sample.chip_text = connected ? "Anna" APOS "s iPhone" : "";
+	sample.carplay = connected ? "Anna" APOS "s iPhone" : "";
 	sample.bt = connected ? UI_BT_OFF : UI_BT_ON;	/* off while CarPlay runs, as on the unit */
 	sample.clock = "14:32";
 	sample.name = "BMW 28114";
 	sample.set[SET_CONNECT_AT_IGNITION] = 1;
 	sample.set[SET_OFFER_OTHER_PHONE] = 1;
 	sample.set[SET_BRIGHTNESS] = 70;
-	sample.set[SET_VOLUME_MEDIA] = 60;
-	sample.set[SET_VOLUME_CALL] = 70;
-	sample.set[SET_VOLUME_NAVIGATION] = 55;
+	sample.set[SET_VOLUME_MEDIA] = 30;
+	sample.set[SET_VOLUME_CALL] = 30;
+	sample.set[SET_VOLUME_NAVIGATION] = 32;
+	sample.set[SET_VOLUME_REVERSING] = 21;
 	sample.set[SET_SOUNDS] = 1;
-	sample.kernel = "Linux 4.19";
+	sample.set[SET_SOUND_VOLUME] = 5;
+	sample.app = "11 \xC2\xB7 2026-11-30 21:40 \xC2\xB7 a1b2c3d";
+	sample.system = "2";
+	sample.kernel = "Linux 4.19.94";
 	sample.processor = "ARK1668";
 	sample.panel = "1280 \xC3\x97 480";
 	sample.can_update = 1;
@@ -87,14 +90,11 @@ void sample_event(enum ui_event ev, int arg, int value)
 		for (int i = 0; i < sample.n; i++)	/* at most one phone is "last used" */
 			if (i != arg && phones[i].state == PHONE_LAST_USED)
 				phones[i].state = PHONE_PAIRED;
-		sample.chip = CHIP_IDLE;
-		sample.chip_text = "";
+		sample.carplay = "";
 		break;
 	case UI_EV_FORGET:
-		if (phones[arg].state == PHONE_CONNECTED) {
-			sample.chip = CHIP_IDLE;
-			sample.chip_text = "";
-		}
+		if (phones[arg].state == PHONE_CONNECTED)
+			sample.carplay = "";
 		memmove(&phones[arg], &phones[arg + 1], (sample.n - arg - 1) * sizeof(phones[0]));
 		sample.n--;
 		break;

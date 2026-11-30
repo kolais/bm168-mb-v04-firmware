@@ -167,8 +167,8 @@ void ui_home_show(const struct ui_home *h, void (*tap)(int tile))
 	lv_obj_t *content = ui_frame_content();
 	lv_obj_t *head = ui_header(content, "Phones");
 
-	if (h->chip_text && *h->chip_text)	/* nothing to say: no chip (the tiles tell which phone is connected) */
-		ui_header_chip(head, h->chip, h->chip_text);
+	if (h->carplay && *h->carplay)	/* no session: no chip (the tiles tell the rest; the status, the profile) */
+		ui_header_carplay(head, h->carplay);
 
 	/* The row of four stands at the driver's side, its outer edge on the
 	 * line of the status and the cog; what is left over is on the other side. */

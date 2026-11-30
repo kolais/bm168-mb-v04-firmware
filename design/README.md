@@ -67,7 +67,7 @@ These are the Full-mode timings. Lite replaces each with a cut; see Two modes. W
 - Labels are two or three words, sentence case, no full stop: "Open CarPlay", "Choose another phone", "Back to BMW".
 - A button says what happens. Never "OK", "Yes" or "Continue" alone.
 - States are one word where possible: "Connected", "Last used", "Paired", "Unreachable".
-- Errors say what is wrong and what to do: "No phone for profile 2. Choose one to remember."
+- Errors say what is wrong and what to do: "Couldn't connect to Anna's iPhone. Check its Bluetooth."
 - No exclamation marks, no emoji, no brand logos. Write "CarPlay" and "BMW" as plain text.
 
 ## Icons

@@ -10,6 +10,7 @@ __pycache__/
 # Local Python environment for bench tools (pyusb)
 /.venv/
 
+.DS_Store
 
 # The builder's own keys, captures, session files and artwork
 /local/*

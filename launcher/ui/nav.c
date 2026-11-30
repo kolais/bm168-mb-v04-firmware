@@ -15,12 +15,25 @@ enum act {
 	ACT_AMOUNT,	/* arg = the setting: push to adjust, turn, push to keep */
 	ACT_BACK,	/* "Cancel" */
 	ACT_CONNECT, ACT_DISCONNECT, ACT_PROFILE /* arg = profile */, ACT_FORGET, ACT_REBOOT,
+	ACT_PRESET,	/* arg = the equaliser's preset */
 	ACT_NAME,	/* opens text entry for the unit's name */
 };
 
 static const char *const off_on[] = { "Off", "On", NULL };
 static const char *const left_right[] = { "Left", "Right", NULL };
 static const char *const sound_levels[] = { "Off", "Actions", "All", NULL };
+static const char *const reversing[] = { "Lower", "Pause", "No change", NULL };
+
+/* The equaliser's presets: bass, mid, treble in the MCU's steps from flat.
+ * The named ones are the MCU's own table, as stock's equaliser chose from
+ * (docs/audio-controls-investigation.md); the last is the driver's own. */
+static const struct {
+	const char *name;
+	int band[3];
+} presets[UI_EQ_CUSTOM + 1] = {
+	{ "Standard", { 0, 0, 0 } }, { "Popular", { 0, 0, -5 } }, { "Classic", { -7, 3, 7 } },
+	{ "Jazz", { -5, 1, -5 } }, { "Custom", { 0, 0, 0 } },
+};
 
 static const struct {
 	const char *label;
@@ -33,13 +46,16 @@ static const struct {
 	[SET_BRIGHTNESS] = { "Brightness", NULL, 10, 100, 5, "%" },
 	[SET_STEERING_RIGHT] = { "Steering side", left_right, 0, 0, 0, NULL },
 	[SET_EFFECTS] = { "Visual effects", off_on, 0, 0, 0, NULL },
-	[SET_VOLUME_MEDIA] = { "Media volume", NULL, 0, 100, 5, "%" },
-	[SET_VOLUME_CALL] = { "Call volume", NULL, 0, 100, 5, "%" },
-	[SET_VOLUME_NAVIGATION] = { "Navigation volume", NULL, 0, 100, 5, "%" },
+	[SET_VOLUME_MEDIA] = { "Media volume", NULL, 0, 40, 1, "" },
+	[SET_VOLUME_CALL] = { "Call volume", NULL, 0, 40, 1, "" },
+	[SET_VOLUME_NAVIGATION] = { "Navigation volume", NULL, 0, 40, 1, "" },
+	[SET_REVERSING] = { "Music when reversing", reversing, 0, 0, 0, NULL },
+	[SET_VOLUME_REVERSING] = { "Reversing volume", NULL, 0, 40, 1, "" },
 	[SET_SOUNDS] = { "Launcher sounds", sound_levels, 0, 0, 0, NULL },
-	[SET_BASS] = { "Bass", NULL, -6, 6, 1, " dB" },
-	[SET_MID] = { "Mid", NULL, -6, 6, 1, " dB" },
-	[SET_TREBLE] = { "Treble", NULL, -6, 6, 1, " dB" },
+	[SET_SOUND_VOLUME] = { "Launcher volume", NULL, 1, 10, 1, "" },
+	[SET_BASS] = { "Bass", NULL, -12, 12, 1, "" },
+	[SET_MID] = { "Mid", NULL, -12, 12, 1, "" },
+	[SET_TREBLE] = { "Treble", NULL, -12, 12, 1, "" },
 	[SET_DEVELOPER] = { "Developer access", off_on, 0, 0, 0, NULL },
 };
 
@@ -195,6 +211,7 @@ static void build(void)
 		/* a group with nothing in it that works is off itself */
 		rows[list.n - 1].disabled = m->set_off[SET_VOLUME_MEDIA] && m->set_off[SET_VOLUME_CALL] &&
 					    m->set_off[SET_VOLUME_NAVIGATION] && m->set_off[SET_SOUNDS] &&
+					    m->set_off[SET_REVERSING] && m->set_off[SET_SOUND_VOLUME] &&
 					    m->set_off[SET_BASS] && m->set_off[SET_MID] && m->set_off[SET_TREBLE];
 		add_open("System", PAGE_SYSTEM);
 		break;
@@ -261,16 +278,30 @@ static void build(void)
 		add_setting(SET_VOLUME_MEDIA);
 		add_setting(SET_VOLUME_CALL);
 		add_setting(SET_VOLUME_NAVIGATION);
-		add_setting(SET_SOUNDS);
+		/* What the music does while the car shows its camera: quieter (to
+		 * the level below), paused, or left alone. */
+		add_setting(SET_REVERSING);
+		add_setting(SET_VOLUME_REVERSING);
+		rows[list.n - 1].disabled |= m->set[SET_REVERSING] != UI_REV_LOWER;
 		add_open("Equaliser", PAGE_EQUALISER);
-		rows[list.n - 1].value = m->set[SET_BASS] || m->set[SET_MID] || m->set[SET_TREBLE] ? "Custom" : "Flat";
+		rows[list.n - 1].value = presets[m->set[SET_EQ_PRESET]].name;
 		rows[list.n - 1].disabled = m->set_off[SET_BASS] && m->set_off[SET_MID] && m->set_off[SET_TREBLE];
+		add_setting(SET_SOUNDS);
+		add_setting(SET_SOUND_VOLUME);
+		rows[list.n - 1].disabled |= !m->set[SET_SOUNDS];
 		break;
 	case PAGE_EQUALISER:
 		list.title = "Equaliser";
+		add_open("Preset", PAGE_PRESET);
+		rows[list.n - 1].value = presets[m->set[SET_EQ_PRESET]].name;
 		add_setting(SET_BASS);
 		add_setting(SET_MID);
 		add_setting(SET_TREBLE);
+		break;
+	case PAGE_PRESET:
+		list.title = "Preset";
+		for (int i = 0; i <= UI_EQ_CUSTOM; i++)
+			add(presets[i].name, ACT_PRESET, i)->checked = m->set[SET_EQ_PRESET] == i;
 		break;
 	case PAGE_SYSTEM:
 		list.title = "System";
@@ -281,6 +312,8 @@ static void build(void)
 		break;
 	case PAGE_INFO:
 		list.title = "System info";
+		add("App version", ACT_INFO, 0)->value = m->app;
+		add("System version", ACT_INFO, 0)->value = m->system;
 		add("Kernel", ACT_INFO, 0)->value = m->kernel;
 		add("Processor", ACT_INFO, 0)->value = m->processor;
 		add("Panel", ACT_INFO, 0)->value = m->panel;
@@ -326,6 +359,7 @@ static void bar(void)
 {
 	struct ui_rail r = {
 		.clock = m->clock, .bt = m->bt, .rhd = m->set[SET_STEERING_RIGHT],
+		.profile = m->guest ? UI_PROFILE_GUEST : m->profile,
 		.cog_shown = depth == 0 && cur->page == PAGE_HOME,
 		.cog_focus = depth == 0 && cur->page == PAGE_HOME && cur->focus == UI_FOCUS_COG,
 	};
@@ -378,7 +412,7 @@ static void show(void)
 			ui_receive_show(&r, tap_receive);
 		}
 	} else if (cur->page == PAGE_HOME) {
-		struct ui_home h = { m->phones, m->n, m->chip, m->chip_text, cur->focus };
+		struct ui_home h = { m->phones, m->n, m->carplay, cur->focus };
 
 		if (cur->focus > m->n)
 			h.focus = cur->focus = m->n;
@@ -452,6 +486,7 @@ static void open_now(void)
 	 * the current option; "Connect" or "Disconnect" on a phone's list,
 	 * not its status; "Cancel"; otherwise the first row. */
 	cur->focus = opening_page == PAGE_PROFILE && param < m->n ? m->phones[param].profile :
+		     opening_page == PAGE_PRESET ? m->set[SET_EQ_PRESET] :
 		     opening_page == PAGE_PHONE ? 1 : 0;
 	arrive(UI_CHANGE_FORWARD);
 	show();
@@ -595,9 +630,20 @@ static void set_value(enum ui_setting s, int value)
 		notify(UI_EV_SETTING, s, value);
 		return;
 	}
+	if (s == SET_BASS || s == SET_MID || s == SET_TREBLE) {
+		/* A band set by hand is the driver's own tone: "Custom", which
+		 * starts from whatever preset was in force. */
+		for (int k = 0; k < 3; k++)
+			m->eq_custom[k] = m->set[SET_BASS + k];
+		m->set[SET_EQ_PRESET] = UI_EQ_CUSTOM;
+	}
 	build();
 	keep_in_view();
 	ui_list_row(&list, cur->focus);
+	if (s == SET_REVERSING || s == SET_SOUNDS)	/* the row below is on or off with it */
+		ui_list_row(&list, cur->focus + 1);
+	if (cur->page == PAGE_EQUALISER)		/* "Preset" says "Custom" now */
+		ui_list_row(&list, 0);
 	notify(UI_EV_SETTING, s, value);
 }
 
@@ -694,6 +740,16 @@ static void list_push(int by_touch)
 		depth--;	/* back to the phone's list, which shows the new value */
 		arrive(UI_CHANGE_BACK);
 		tell(UI_EV_PROFILE, phone, arg);
+		arrived();
+		break;
+	case ACT_PRESET:
+		sound(SND_SELECT);
+		m->set[SET_EQ_PRESET] = arg;
+		for (int k = 0; k < 3; k++)
+			m->set[SET_BASS + k] = arg == UI_EQ_CUSTOM ? m->eq_custom[k] : presets[arg].band[k];
+		depth--;	/* back to the equaliser, which shows the preset's bands */
+		arrive(UI_CHANGE_BACK);
+		tell(UI_EV_SETTING, SET_EQ_PRESET, arg);
 		arrived();
 		break;
 	case ACT_FORGET:
@@ -972,6 +1028,32 @@ static void tap_receive(int button)
 		return;
 	cur->focus = button;
 	ui_nav_key(KEY_PUSH);
+}
+
+int ui_nav_preset(const int band[3])
+{
+	for (int i = 0; i < UI_EQ_CUSTOM; i++)
+		if (!memcmp(presets[i].band, band, sizeof(presets[i].band)))
+			return i;
+	return UI_EQ_CUSTOM;
+}
+
+void ui_nav_settings(void)
+{
+	enum ui_mode mode = m->set[SET_EFFECTS] ? UI_FULL : UI_LITE;
+	int looks = mode != theme_mode();
+
+	theme_set_mode(mode);
+	if (cur->page == PAGE_HIDDEN)
+		return;
+	adjusting = 0;
+	/* A list or Home shows settings, or is drawn by the render mode: again.
+	 * What is in hand elsewhere (a name half typed, the update's pages) is
+	 * left as it is unless the looks changed. */
+	if (looks || on_list() || cur->page == PAGE_HOME)
+		show();
+	else
+		bar();
 }
 
 void ui_nav_refresh(void)

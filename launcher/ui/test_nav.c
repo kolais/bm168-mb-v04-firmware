@@ -229,24 +229,84 @@ static void amounts(void)
 	keys("p");
 	CHECK(theme_mode() == UI_LITE);
 
-	/* an amount either side of zero; the equaliser's row says whether it is flat */
+	/* an amount either side of zero; the equaliser's row names the preset */
 	keys("b" "rpw");
-	CHECK(st().page == PAGE_SOUND && same(row(4)->value, "Flat") && row(4)->chevron);
-	keys("rrrr" "pw");
-	CHECK(st().page == PAGE_EQUALISER && row(0)->min == -6 && row(0)->max == 6);
-	keys("plllllllp");
-	CHECK(sample.set[SET_BASS] == -6);	/* stops at the end of its range */
+	CHECK(st().page == PAGE_SOUND && same(row(5)->value, "Standard") && row(5)->chevron);
+	keys("rrrrr" "pw");
+	CHECK(st().page == PAGE_EQUALISER && st().focus == 0 && row(1)->min == -12 && row(1)->max == 12);
+	keys("r" "p" "lllllllllllll" "p");
+	CHECK(sample.set[SET_BASS] == -12);	/* stops at the end of its range */
 	keys("b");
-	CHECK(st().page == PAGE_SOUND && same(row(4)->value, "Custom"));
-	/* three values: Off, Actions, All, and round again */
-	keys("l");
-	CHECK(st().focus == 3 && same(row(3)->value, "Actions"));
+	CHECK(st().page == PAGE_SOUND && same(row(5)->value, "Custom"));
+	/* three values: Off, Actions, All, and round again; the sounds' volume is off with them */
+	keys("r");
+	CHECK(st().focus == 6 && same(row(6)->value, "Actions") && !row(7)->disabled);
 	keys("p");
 	CHECK(sample.set[SET_SOUNDS] == 2);
 	keys("p");
-	CHECK(sample.set[SET_SOUNDS] == 0);
+	CHECK(sample.set[SET_SOUNDS] == 0 && row(7)->disabled);
+	keys("r");
+	CHECK(st().focus == 8);	/* the knob passes it by: "Back" */
+	keys("l" "p");
+	CHECK(sample.set[SET_SOUNDS] == 1 && !row(7)->disabled);
+	keys("r" "prrp");
+	CHECK(sample.set[SET_SOUND_VOLUME] == 7 && last(UI_EV_SETTING).arg == SET_SOUND_VOLUME);
+}
+
+/* Sound: the volumes on the MCU's scale, what the music does when the car
+ * reverses, and the equaliser's presets. */
+static void sound_settings(void)
+{
+	start(SAMPLE_FIVE, 0);
+	keys("lp" "rr" "pw");
+	CHECK(st().page == PAGE_SOUND && row(0)->max == 40 && row(0)->now == 30 && same(row(0)->unit, ""));
+	keys("prp");
+	CHECK(sample.set[SET_VOLUME_MEDIA] == 31 && last(UI_EV_SETTING).arg == SET_VOLUME_MEDIA);
+	/* the reversing level is for "Lower" only */
+	CHECK(same(row(3)->value, "Lower") && !row(4)->disabled && row(4)->now == 21);
+	keys("rrr" "p");
+	CHECK(sample.set[SET_REVERSING] == UI_REV_PAUSE && same(row(3)->value, "Pause") && row(4)->disabled);
+	keys("r");
+	CHECK(st().focus == 5);	/* the knob passes the level by */
+	keys("l" "p");
+	CHECK(sample.set[SET_REVERSING] == UI_REV_KEEP && same(row(3)->value, "No change") && row(4)->disabled);
 	keys("p");
-	CHECK(sample.set[SET_SOUNDS] == 1);
+	CHECK(sample.set[SET_REVERSING] == UI_REV_LOWER && !row(4)->disabled);
+
+	/* a preset is chosen from a list, and the bands show what it is */
+	keys("rr" "pw");
+	CHECK(st().page == PAGE_EQUALISER && same(row(0)->value, "Standard") && row(0)->chevron);
+	keys("pw");
+	CHECK(st().page == PAGE_PRESET && st().focus == 0 && row(0)->checked && !row(3)->checked);
+	keys("rrr" "p");
+	CHECK(st().page == PAGE_EQUALISER && st().focus == 0 && sample.set[SET_EQ_PRESET] == 3);
+	CHECK(sample.set[SET_BASS] == -5 && sample.set[SET_MID] == 1 && sample.set[SET_TREBLE] == -5);
+	CHECK(same(row(0)->value, "Jazz") && row(1)->now == -5 && row(2)->now == 1 && row(3)->now == -5);
+	CHECK(last(UI_EV_SETTING).arg == SET_EQ_PRESET && last(UI_EV_SETTING).value == 3);
+	/* a band set by hand makes it the driver's own, from where the preset stood */
+	keys("rr" "prp");
+	CHECK(sample.set[SET_MID] == 2 && sample.set[SET_EQ_PRESET] == UI_EQ_CUSTOM && same(row(0)->value, "Custom"));
+	CHECK(sample.eq_custom[0] == -5 && sample.eq_custom[1] == 2 && sample.eq_custom[2] == -5);
+	/* a named preset, and back to "Custom": the driver's own is still there */
+	keys("ll" "pw");
+	CHECK(st().page == PAGE_PRESET && st().focus == UI_EQ_CUSTOM && row(UI_EQ_CUSTOM)->checked);
+	keys("llll" "p");
+	CHECK(sample.set[SET_EQ_PRESET] == 0 && sample.set[SET_BASS] == 0 && sample.set[SET_MID] == 0);
+	keys("pw" "rrrr" "p");
+	CHECK(sample.set[SET_EQ_PRESET] == UI_EQ_CUSTOM && sample.set[SET_BASS] == -5 && sample.set[SET_MID] == 2 &&
+	      sample.set[SET_TREBLE] == -5);
+	/* Back from the list of presets changes nothing */
+	keys("pw" "b");
+	CHECK(st().page == PAGE_EQUALISER && sample.set[SET_EQ_PRESET] == UI_EQ_CUSTOM);
+
+	/* the application puts another driver's settings in the model: what is shown follows */
+	sample.set[SET_EQ_PRESET] = 1;
+	sample.set[SET_TREBLE] = -5;
+	sample.set[SET_EFFECTS] = !sample.set[SET_EFFECTS];
+	ui_nav_settings();
+	host_run(0);
+	CHECK(st().page == PAGE_EQUALISER && same(row(0)->value, "Popular") && row(3)->now == -5);
+	CHECK(theme_mode() == (sample.set[SET_EFFECTS] ? UI_FULL : UI_LITE));
 }
 
 static void phones(void)
@@ -364,13 +424,14 @@ static void system_pages(void)
 	CHECK(st().page == PAGE_SYSTEM && st().list->n == 3);
 	sample.can_update = 0;		/* the car moves, or there is no updater */
 	keys("pw");
-	CHECK(st().page == PAGE_INFO && same(row(0)->value, "Linux 4.19") && row(3)->disabled);
-	keys("rr");
-	CHECK(st().focus == 2);
+	CHECK(st().page == PAGE_INFO && same(row(0)->label, "App version") && same(row(1)->value, "2"));
+	CHECK(same(row(2)->value, "Linux 4.19.94") && row(5)->disabled);
+	keys("rrrr");
+	CHECK(st().focus == 4);
 	keys("r");
-	CHECK(st().focus == 4);		/* the knob skips "Software update": "Back" is next */
+	CHECK(st().focus == 6);		/* the knob skips "Software update": "Back" is next */
 	keys("l" "p");
-	CHECK(st().page == PAGE_INFO && st().focus == 2);	/* information: a push bumps */
+	CHECK(st().page == PAGE_INFO && st().focus == 4);	/* information: a push bumps */
 	keys("b" "r" "pw");
 	CHECK(st().page == PAGE_REBOOT && st().focus == 0 && same(row(0)->label, "Cancel"));
 	keys("p");
@@ -469,9 +530,9 @@ static void taps(void)
 	CHECK(st().page == PAGE_INFO);
 	sample.can_update = 0;
 	ui_nav_refresh();
-	host_tap(rows_x + 300, ROW_Y(3));	/* "Software update": disabled */
+	host_tap(rows_x + 300, ROW_Y(5));	/* "Software update": disabled */
 	CHECK(sounded(SND_DENY) == 1 && st().page == PAGE_INFO && st().focus == 0);
-	host_tap(rows_x + 300, ROW_Y(4));	/* "Back", three times, to Home */
+	host_tap(rows_x + 300, ROW_Y(6));	/* "Back", three times, to Home */
 	CHECK(st().page == PAGE_SYSTEM);
 	host_tap(rows_x + 300, ROW_Y(2));
 	CHECK(st().page == PAGE_SETTINGS && st().focus == 3);
@@ -495,7 +556,8 @@ static void rows_off(void)
 	sample.set_off[SET_CONNECT_AT_IGNITION] = 1;
 	sample.profile_off = sample.forget_off = 1;
 	sample.set_off[SET_VOLUME_MEDIA] = sample.set_off[SET_VOLUME_CALL] = sample.set_off[SET_VOLUME_NAVIGATION] = 1;
-	sample.set_off[SET_SOUNDS] = 1;
+	sample.set_off[SET_SOUNDS] = sample.set_off[SET_SOUND_VOLUME] = 1;
+	sample.set_off[SET_REVERSING] = sample.set_off[SET_VOLUME_REVERSING] = 1;
 	sample.set_off[SET_BASS] = sample.set_off[SET_MID] = sample.set_off[SET_TREBLE] = 1;
 	keys("lp" "pw");
 	CHECK(st().page == PAGE_GENERAL && row(0)->disabled && row(1)->disabled && !row(2)->disabled);
@@ -523,8 +585,8 @@ static void update_page(void)
 	const int buttons_y = T_SCREEN_H - T_SPACE_5 - 32;
 
 	start(SAMPLE_FIVE, 0);
-	keys("lp" "rrr" "pw" "pw" "rrr");
-	CHECK(st().page == PAGE_INFO && st().focus == 3 && !row(3)->disabled && row(3)->chevron);
+	keys("lp" "rrr" "pw" "pw" "rrrrr");
+	CHECK(st().page == PAGE_INFO && st().focus == 5 && !row(5)->disabled && row(5)->chevron);
 	keys("pw");
 	CHECK(st().page == PAGE_UPDATE && st().focus == 0);	/* the ring starts on "Cancel" */
 	int bumps = sounded(SND_BUMP);
@@ -536,7 +598,7 @@ static void update_page(void)
 	keys("r");
 	CHECK(st().focus == 1 && sounded(SND_BUMP) == bumps + 2);
 	keys("l" "p");	/* "Cancel" */
-	CHECK(st().page == PAGE_INFO && st().focus == 3 && told(UI_EV_UPDATE) == 0);
+	CHECK(st().page == PAGE_INFO && st().focus == 5 && told(UI_EV_UPDATE) == 0);
 	keys("pw" "b");	/* Back is the same as "Cancel" */
 	CHECK(st().page == PAGE_INFO && told(UI_EV_UPDATE) == 0);
 	keys("pw" "r" "p");	/* "Start" */
@@ -547,7 +609,7 @@ static void update_page(void)
 
 	/* by touch */
 	start(SAMPLE_FIVE, 0);
-	keys("lp" "rrr" "pw" "pw" "rrr" "pw");
+	keys("lp" "rrr" "pw" "pw" "rrrrr" "pw");
 	host_tap(cancel_x, buttons_y);
 	CHECK(st().page == PAGE_INFO && told(UI_EV_UPDATE) == 0);
 	keys("pw");
@@ -594,7 +656,7 @@ static void update_page(void)
 	/* the car starts to move while the page is open: it closes, and the row is disabled */
 	sample.can_update = 0;
 	ui_nav_refresh();
-	CHECK(st().page == PAGE_INFO && row(3)->disabled && st().focus == 4);	/* the ring leaves the dead row for the next live one */
+	CHECK(st().page == PAGE_INFO && row(5)->disabled && st().focus == 6);	/* the ring leaves the dead row for the next live one */
 	sample.can_update = 1;
 	ui_nav_refresh();
 	CHECK(!row(3)->disabled);
@@ -836,6 +898,7 @@ int main(void)
 		return 1;
 	}
 	home_left();
+	sound_settings();
 	home_right();
 	home_start();
 	lists();

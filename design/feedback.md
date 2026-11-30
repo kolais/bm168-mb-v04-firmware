@@ -36,7 +36,7 @@ Rules:
 | Dial push, or key tap | Type | The character appears at the caret; the ring fill or the key flashes | Same, without the fade | `key` |
 | Touch while the dial is shown, or knob while the keyboard is shown | Swap | Cross-fade to the other form, `dur-screen`; the field stays put | Cut | none |
 | Phone link comes up | Connected | Status chip turns to green disc "Connected" | Same | `connected` |
-| Phone link drops | Lost | Header chip turns to hollow ring "No phone connected"; the tile becomes "Last used" | Same | `lost` |
+| Phone link drops | Lost | Home's chip goes; the tile becomes "Last used" | Same | `lost` |
 | A connecting attempt fails and the unit tries again | Retry | The line changes to "Still trying …"; the spinner keeps turning | Same | none |
 | The unit gives up on a phone | Unreachable | The line changes to "Couldn't connect to …" for 3 seconds; Home returns with the tile marked by a red square and "Unreachable" | Same | `lost` |
 

@@ -75,6 +75,11 @@ if(NOT AUTOTOP_DESKTOP AND NOT AUTOTOP_SNAP)
   add_executable(launcherd launcher/launcherd.c launcher/unit.c launcher/dbusmini.c launcher/phones.c launcher/sounds.c
                  launcher/update.c)
   target_compile_options(launcherd PRIVATE -Wall -Wextra -Werror -D_GNU_SOURCE)
+  # What System info says of the app: when it was built and from which commit (the Makefile's APP_BUILD, APP_COMMIT).
+  set(APP_BUILD "" CACHE STRING "the build's date and time")
+  set(APP_COMMIT "" CACHE STRING "the commit it was built from")
+  set_source_files_properties(launcher/launcherd.c PROPERTIES COMPILE_DEFINITIONS
+                              "APP_BUILD=\"${APP_BUILD}\";APP_COMMIT=\"${APP_COMMIT}\"")
   target_link_libraries(launcherd PRIVATE launcher-ui)
   add_executable(cpctl launcher/cpctl.c launcher/dbusmini.c)
   target_compile_options(cpctl PRIVATE -Wall -Wextra -Werror -D_GNU_SOURCE)

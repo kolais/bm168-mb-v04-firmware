@@ -24,13 +24,25 @@ DATA=${DATA:-DATA.TAR}
 # backlight 61 xx, source switch 04 xx, status detect 0A xx, and the AV
 # switch 4C xx that moves the screen from the car's input to the SoC on a
 # cold boot (the MCU reports DE 00 01 until Launcher sends 4C 00 00,
-# 4C 13 03). Still dropped: volume 07 xx and everything else.
+# 4C 13 03). Everything else was dropped then; see below for the sound.
 # Narrowed 2026-11-19 after the GD32 disassembly: of the 4C family only
 # 4C 00 xx (picture source: 00 ARM, 01 car, 02-04 camera inputs) and
 # 4C 13 03 (version query to the APIX-board MCU) pass. 4C 10/11/12 start
 # firmware updates of the TW8836 or the APIX-board MCU, and 4C 20/21 write
 # the GD32's stored settings to its flash; Launcher has never sent them.
 MCU_ALLOW=${MCU_ALLOW:-"aa55000301 aa55000302 aa55000361 aa55000304 aa5500040a aa5500044c00 aa5500044c1303"}
+# The sound (owner, 2026-11-30; docs/audio-controls-investigation.md), added
+# to whatever list the session gives: a unit's stored PLANA.CFG carries the
+# list of its day, and this launcher needs these whatever that says.
+#   06 xx        ask a volume (the answer is 86)
+#   07 00 xx     the level of what plays, 0-40
+#   0B 00 0x xx  bass, mid, treble (each makes the MCU save its settings to
+#                its flash: the launcher sends one only when it differs)
+#   0B 01 06     ask the tone (the answers are 9C)
+#   1B 00 xx     whether the MCU drops the level by itself when the car reverses
+# Still dropped: the MCU's other volume channels (07 01, 07 02), its tone
+# switches and presets (0B 00 03/05/06), and everything else.
+MCU_ALLOW="$MCU_ALLOW aa55000306 aa5500040700 aa5500050b0000 aa5500050b0001 aa5500050b0002 aa5500040b0106 aa5500041b00"
 
 say() { echo "plana: $*"; }
 die() { echo "plana: FAIL: $*"; exit 1; }
@@ -181,6 +193,7 @@ run() {
                 $B cp /tmp/launcherd.log /tmp/launcherd-ended.log
                 now=$($B cut -d. -f1 /proc/uptime)
                 echo "launcherd ended with $rc at $now s" >> /tmp/launcherd-ends.log
+                $A/bin/fault-save "the launcher ended with $rc" > /tmp/fault-save.log 2>&1
                 [ $((now - t0)) -gt 60 ] && { n=0; t0=$now; }
                 n=$((n + 1))
                 [ $n -ge 5 ] && { echo 'five ends within a minute: not started again' >> /tmp/launcherd-ends.log; break; }

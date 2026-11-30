@@ -542,8 +542,9 @@ def build_spike_extras(cross, make, kernel, work, out, sdk_archive, root):
                  'launcherd', 'cpctl'):
         shutil.copy2(out / tool, kit / 'bin' / tool)
     # The logs as one file (the update page's link, the developer): a script among the app's tools.
-    shutil.copy2(ROOT / 'recovery/plan-a/logs-pack', kit / 'bin/logs-pack')
-    (kit / 'bin/logs-pack').chmod(0o755)
+    for script in ('logs-pack', 'fault-save'):   # fault-save: a fault's record on the state partition
+        shutil.copy2(ROOT / 'recovery/plan-a' / script, kit / 'bin' / script)
+        (kit / 'bin' / script).chmod(0o755)
     # Option B: the image's own init (root = this squashfs), the session, the
     # state archive, and the wrapper D-Bus starts carplay through (carplay
     # reads its names only when its process starts; the wrapper gives it the

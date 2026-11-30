@@ -21,12 +21,19 @@ enum ui_setting {
 	SET_BRIGHTNESS,			/* 10-100 % */
 	SET_STEERING_RIGHT,		/* 0 left, 1 right: the end of the top band Back and the cog are at */
 	SET_EFFECTS,			/* 0 Lite, 1 Full */
-	SET_VOLUME_MEDIA, SET_VOLUME_CALL, SET_VOLUME_NAVIGATION,	/* 0-100 % */
+	SET_VOLUME_MEDIA, SET_VOLUME_CALL, SET_VOLUME_NAVIGATION,	/* 0-40: the MCU's own scale, as stock's sliders */
+	SET_REVERSING,			/* the music while the car's camera view is on: enum ui_reversing */
+	SET_VOLUME_REVERSING,		/* 0-40: the level for UI_REV_LOWER */
 	SET_SOUNDS,			/* 0 off, 1 actions, 2 all */
-	SET_BASS, SET_MID, SET_TREBLE,	/* -6..+6 dB */
+	SET_SOUND_VOLUME,		/* the launcher's own sounds: 1-10, 3 dB a step, 5 as they were made */
+	SET_EQ_PRESET,			/* 0-3 the named ones, UI_EQ_CUSTOM the driver's own */
+	SET_BASS, SET_MID, SET_TREBLE,	/* -12..+12: the MCU's steps either side of flat (in this order) */
 	SET_DEVELOPER,			/* a shell over the unit's Wi-Fi: 0 off, 1 on */
 	SET_COUNT
 };
+
+enum ui_reversing { UI_REV_LOWER, UI_REV_PAUSE, UI_REV_KEEP };
+#define UI_EQ_CUSTOM 4
 
 enum ui_event {
 	UI_EV_LEAVE,		/* Back on Home: to the BMW picture */
@@ -50,17 +57,20 @@ struct ui_model {
 	int n;
 	int profile_phone;	/* the active driver profile's phone, or -1 */
 	int guest;		/* the Guest profile is active: no switch banner */
-	enum ui_chip chip;	/* Home's header chip */
-	const char *chip_text;
+	int profile;		/* the car's driver profile, 1-3; 0 Guest, or not known */
+	const char *carplay;	/* the phone a CarPlay session runs with (Home's chip), or "" */
 	const char *clock;	/* the top band */
 	enum ui_bt bt;		/* its Bluetooth mark */
 	const char *name;	/* the unit's name, as phones see it */
 	int set[SET_COUNT];
+	int eq_custom[3];	/* the driver's own bass, mid, treble: what "Custom" brings back (the navigation keeps it) */
 	/* What the application cannot do yet is shown but switched off: the row
 	 * is ink-faint, the knob skips it, a tap is denied. */
 	unsigned char set_off[SET_COUNT];	/* a setting */
 	int name_off, profile_off, forget_off;	/* the unit's name; a phone's profile; forgetting a phone */
-	const char *kernel, *processor, *panel;	/* System info */
+	const char *app;	/* System info: the app's version, when it was built and from what ("11 · 2026-11-30 21:40 · a1b2c3d") */
+	const char *system;	/* the image's system level */
+	const char *kernel, *processor, *panel;
 	int can_update;		/* "Software update" may be started: there is an updater, and the car stands still */
 	int can_develop;	/* the image was built with a developer's key: System has "Developer access" */
 };
@@ -96,6 +106,11 @@ void ui_nav_receive(const char *ssid, const char *psk, const char *addr, const c
 void ui_nav_receive_next(void);
 int ui_nav_receive_step(void);	/* 1 or 2 while that screen is shown, else 0 */
 void ui_nav_refresh(void);	/* the model changed: redraw what is shown; the knob stays where it is */
+/* The settings in the model are another driver's now: the render mode
+ * follows, and what is shown is drawn again. */
+void ui_nav_settings(void);
+/* The named preset that has these bands (bass, mid, treble), else UI_EQ_CUSTOM. */
+int ui_nav_preset(const int band[3]);
 
 void ui_nav_key(enum ui_key k);
 const char *ui_nav_entered(void);	/* the text of the last UI_EV_NAME */
@@ -103,7 +118,7 @@ const char *ui_nav_entered(void);	/* the text of the last UI_EV_NAME */
 /* What is shown, for tests and logs. */
 enum ui_page {
 	PAGE_HOME, PAGE_WAIT, PAGE_SETTINGS, PAGE_GENERAL, PAGE_PHONES, PAGE_PHONE, PAGE_PROFILE, PAGE_FORGET,
-	PAGE_DISPLAY, PAGE_SOUND, PAGE_EQUALISER, PAGE_SYSTEM, PAGE_INFO, PAGE_REBOOT, PAGE_TEXT, PAGE_UPDATE,
+	PAGE_DISPLAY, PAGE_SOUND, PAGE_EQUALISER, PAGE_PRESET, PAGE_SYSTEM, PAGE_INFO, PAGE_REBOOT, PAGE_TEXT, PAGE_UPDATE,
 	PAGE_RECEIVE,	/* the update is awaited over the unit's Wi-Fi (ui_nav_receive) */
 	PAGE_HIDDEN	/* no launcher screen: clear, the cover, or the banner over CarPlay */
 };

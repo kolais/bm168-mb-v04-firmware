@@ -27,7 +27,7 @@ static const struct scene {
 	enum ui_wait wait;
 	const char *wait_name;
 	int then;		/* 1 + the kind its line changes to after the time has passed */
-	const char *chip;	/* Home's chip, if not the sample's */
+	int profile;		/* the car's driver profile: 1-3, UI_PROFILE_GUEST; 0 none said */
 	int moving;		/* the car moves: no software update */
 	int banner;		/* CarPlay has the screen, with the switch banner over it */
 	const char *steps;
@@ -36,8 +36,8 @@ static const struct scene {
 	{ .name = "home-page2", .home = 5 },
 	{ .name = "home-cog", .home = UI_FOCUS_COG },
 	{ .name = "home-idle", .phones = SAMPLE_TWO, .home = UI_FOCUS_DEFAULT },
-	{ .name = "home-profile", .phones = SAMPLE_TWO, .home = UI_FOCUS_DEFAULT, .chip = "No phone for profile 2" },
-	{ .name = "home-guest", .phones = SAMPLE_TWO, .home = UI_FOCUS_DEFAULT, .chip = "Guest" },
+	{ .name = "home-profile", .phones = SAMPLE_TWO, .home = UI_FOCUS_DEFAULT, .profile = 2 },
+	{ .name = "home-guest", .phones = SAMPLE_TWO, .home = UI_FOCUS_DEFAULT, .profile = UI_PROFILE_GUEST },
 	{ .name = "home-empty", .phones = SAMPLE_NONE, .home = UI_FOCUS_DEFAULT },
 	{ .name = "home-names", .phones = SAMPLE_NAMES, .home = UI_FOCUS_DEFAULT },
 	{ .name = "wait-connecting", .waits = 1, .wait = WAIT_CONNECTING, .wait_name = "Work iPhone" },
@@ -68,7 +68,11 @@ static const struct scene {
 	{ .name = "display", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rpw" },
 	{ .name = "display-adjusting", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rpw" "prr" },
 	{ .name = "sound", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" },
-	{ .name = "equaliser", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrrrpw" "prrp" "r" "plllp" "r" },
+	{ .name = "sound-more", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrrrrrr" },
+	{ .name = "sound-pause", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrr" "p" },
+	{ .name = "equaliser", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrrrrpw" "r" "prrp" "r" "plllp" "r" },
+	{ .name = "preset", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrrrrpw" "pw" "rrr" },
+	{ .name = "equaliser-jazz", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrpw" "rrrrrpw" "pw" "rrr" "p" },
 	{ .name = "system", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" },
 	{ .name = "info", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" },
 	{ .name = "reboot", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "rpw" },
@@ -77,10 +81,10 @@ static const struct scene {
 	{ .name = "banner-long", .phones = SAMPLE_LONG, .banner = 1 },
 	/* the instruction page */
 	{ .name = "info-moving", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw", .moving = 1 },
-	{ .name = "update", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrpw" },
-	{ .name = "update-start", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrpw" "r" },
-	{ .name = "update-receive", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrpw" "r" "u" },
-	{ .name = "update-receive-2", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrpw" "r" "u" "p" },
+	{ .name = "update", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrrrpw" },
+	{ .name = "update-start", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrrrpw" "r" },
+	{ .name = "update-receive", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrrrpw" "r" "u" },
+	{ .name = "update-receive-2", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "rrrpw" "pw" "rrrrrpw" "r" "u" "p" },
 	/* text entry: the dial (opened with the knob) and the keyboard (opened with a tap) */
 	{ .name = "name-dial", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "pw" "pw" },
 	{ .name = "name-dial-delete", .home = UI_FOCUS_DEFAULT, .steps = SETTINGS "pw" "pw" "rrrrrrrp" "lllllllll" "l" },
@@ -122,7 +126,7 @@ static void steps(const char *s)
 
 int main(int argc, char **argv)
 {
-	int full = 0, rhd = 0, at = 0, log = 0;
+	int full = 0, rhd = 0, at = 0, log = 0, profile = 0;
 	const char *more = NULL;
 	const struct scene *s = NULL;
 
@@ -132,6 +136,8 @@ int main(int argc, char **argv)
 		log |= !strcmp(argv[i], "log");
 		if (!strncmp(argv[i], "at=", 3))
 			at = atoi(argv[i] + 3);
+		if (!strncmp(argv[i], "profile=", 8))	/* 1-3, or "guest" */
+			profile = argv[i][8] == 'g' ? UI_PROFILE_GUEST : atoi(argv[i] + 8);
 		if (!strncmp(argv[i], "do=", 3))
 			more = argv[i] + 3;
 	}
@@ -139,7 +145,7 @@ int main(int argc, char **argv)
 		if (!strcmp(scenes[i].name, argv[1]))
 			s = &scenes[i];
 	if (!s) {
-		fprintf(stderr, "usage: launcher-snap SCENE OUT.ppm [full] [rhd] [do=STEPS] [at=MS] [log]\nscenes:");
+		fprintf(stderr, "usage: launcher-snap SCENE OUT.ppm [full] [rhd] [profile=N|guest] [do=STEPS] [at=MS] [log]\nscenes:");
 		for (size_t i = 0; i < SCENES; i++)
 			fprintf(stderr, " %s", scenes[i].name);
 		fprintf(stderr, "\n");
@@ -153,10 +159,10 @@ int main(int argc, char **argv)
 	sample.set[SET_EFFECTS] = full;
 	sample.set[SET_STEERING_RIGHT] = rhd;
 	sample.can_update = !s->moving;
-	if (s->chip) {
-		sample.chip = CHIP_IDLE;
-		sample.chip_text = s->chip;
-	}
+	if (!profile)
+		profile = s->profile;
+	sample.guest = profile == UI_PROFILE_GUEST;
+	sample.profile = profile > 0 ? profile : 0;
 	ui_nav_init(&sample, sample_event);
 	if (s->banner)
 		ui_nav_banner();

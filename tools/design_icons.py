@@ -38,6 +38,8 @@ ICONS = {
     # and is used in its place (see LOCAL below).
     "carplay": '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
     "check": '<path d="M20 6 9 17l-5-5"/>',
+    # The car's driver profile, in the status: Lucide "user-round".
+    "user": '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
     "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0'
                 '-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0'
                 '-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2'
@@ -52,6 +54,7 @@ SIZES = [
     ("phone", 56), ("plus", 56),            # Home tiles, the connecting spinner
     ("chevron_left", 32), ("settings", 32),  # rail buttons
     ("bluetooth", 28), ("bluetooth_connected", 28),  # top band: Bluetooth on; a phone on it
+    ("user", 28),                            # top band: the car's driver profile, before its number
     ("carplay", 24),                         # Home's chip: a CarPlay session runs
     ("chevron_right", 28), ("check", 28),    # list rows: opens a list; the current option
 ]

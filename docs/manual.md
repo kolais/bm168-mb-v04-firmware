@@ -23,7 +23,8 @@ Every launcher screen works with the controller's knob (turn to move the
 amber ring, push to choose, Back to go up) and by touch.
 
 Inside CarPlay the knob is CarPlay's: turn moves its selection, push
-chooses, and Back is CarPlay's own Back. MENU stays the car's.
+chooses, and Back is CarPlay's own Back. MENU stays the car's. The steering
+wheel's up and down are the next and the previous track.
 
 ## Home
 
@@ -89,7 +90,10 @@ at all. **This needs the optional MCU patch** (`mcu/profile`), which makes
 the MCU pass the profile on; without it nothing connects by itself: touch
 the screen and push a tile.
 
-- A profile without a phone waits on Home and says so. The phone you connect
+The active profile is shown at the top right of every launcher screen,
+before the clock: a person and the profile's number, or "Guest".
+
+- A profile without a phone waits on Home. The phone you connect
   or pair there becomes that profile's phone, once CarPlay is up with it:
 
   ![A profile without a phone](manual/home-profile.png)
@@ -115,6 +119,16 @@ another phone holds moves the profile to it.
 Lists, as in the car's own settings. A row with a chevron opens a list; a
 row with a value steps to its next value when pushed; an amount is changed
 by pushing it and turning. Every list ends in **Back**.
+
+Some settings are the unit's and the same for everybody: Name, Steering
+side, Offer other phone in CarPlay, Developer access, and the phones. The
+others are the driver's: Connect at ignition, Brightness, Visual effects and
+everything in Sound are kept once for each of the car's driver profiles, and
+the profile shown at the top right says whose are on the screen. They change
+with the driver. A profile's first drive starts from the settings used when
+the car names no profile; a guest starts from those every time, and what a
+guest changes lasts for the drive. Without the MCU patch the car's profile
+is never known and there is one set. All settings are kept across power-off.
 
 ### General
 
@@ -161,16 +175,31 @@ restarted; the label on the car's tile follows at the next connection.
 
 ![Sound](manual/sound.png)
 
+- **Media volume**, **Call volume**, **Navigation volume**: 0 to 40, the
+  unit's level into the car, under the car's own volume knob: what plays, a
+  CarPlay call, and CarPlay speaking a direction. The first start takes them
+  from what the unit had under the stock software.
+- **Music when reversing**, while the car shows its camera or parking view:
+  **Lower** (to the **Reversing volume** below it), **Pause** (and on again
+  afterwards, if it was playing) or **No change**. A call is left alone.
+- **Equaliser**: a **Preset** (Standard, Popular, Classic, Jazz, or Custom)
+  and **Bass**, **Mid**, **Treble**, each 12 steps either side of flat.
+  Setting a band by hand makes it Custom; Custom is remembered when you try
+  a named one. A change is heard about a second after the hand rests.
+
+  ![Equaliser](manual/equaliser.png)
+  ![Presets](manual/preset.png)
+
 - **Launcher sounds**: Off, Actions (everything but the tick of each knob
-  step), or All.
-- The three volumes and the equaliser are shown dimmed: **not working yet**.
+  step), or All; and **Launcher volume** for them, 1 to 10.
 
 ### System
 
 ![System](manual/system.png)
 ![System info](manual/info.png)
 
-- **System info**: what runs, and **Software update**.
+- **System info**: what runs (the app's version with its build time and
+  commit, the system version, the kernel) and **Software update**.
 - **Developer access**: only in an image built with a developer's key
   ([developer-access.md](developer-access.md)); Off unless switched on.
 - **Reboot**: asks first.

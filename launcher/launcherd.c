@@ -5,7 +5,8 @@
  * Launcher's start-up jobs and CarPlay handling:
  *
  *  - MCU start frames as stock sends them (status, backlight, version,
- *    source; volume stays dropped by the proxy), picture switching;
+ *    source), picture switching; the volume and the tone, which the MCU
+ *    has, as the driver's settings say (docs/audio-controls-investigation.md);
  *  - Bluetooth (gocsdk): device name and PIN from /data/Blutooth.ini,
  *    the unit's address for carplay (/tmp/bluetoothaddress);
  *  - wireless CarPlay started by itself on the phone of the car's driver
@@ -31,6 +32,14 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+/* When this was built and from which commit: the build says (Makefile, CMakeLists.txt). */
+#ifndef APP_BUILD
+#define APP_BUILD ""
+#endif
+#ifndef APP_COMMIT
+#define APP_COMMIT ""
+#endif
 
 #define CP_DEST "com.arkmicro.carplay"
 #define CP_PATH "/com/arkmicro/carplay"
@@ -62,7 +71,7 @@ static time_t pair_until, pair_check;
 /* What the driver is shown (launcher/ui/nav.h). */
 static struct ui_model model;
 static struct ui_phone shown_phones[MAX_PHONES];
-static char chip[96], unit_name[64] = "CARKIT";
+static char unit_name[64] = "CARKIT";
 #define NAME_FILE "/data/autotop-name"	/* the name the driver gave the unit, if any; in the saved state */
 static int name_pending;	/* a new name waits for Bluetooth to be on */
 static int names_stale;		/* the running carplay still has the unit's old name */
@@ -330,7 +339,13 @@ static void mcu_send(int cmd, const unsigned char *data, int n)
 	f[i++] = (-sum) & 0xFF;
 	if (io_mcu_write(f, i))
 		say("mcu write failed");
-	say("mcu > %02x %s", cmd, n ? "" : "(no data)");
+	{
+		char hex[16] = "";
+
+		for (int k = 0; k < n && k < 4; k++)
+			snprintf(hex + 3 * k, sizeof(hex) - 3 * k, " %02x", data[k]);
+		say("mcu > %02x%s", cmd, n ? hex : " (no data)");
+	}
 }
 
 static void mcu1(int cmd, int a)
@@ -371,6 +386,9 @@ static int night = -1;	/* car illumination: -1 unknown, 0 day, 1 night */
 static void cp_link(int status);
 static void profile_report(int p, int fresh);
 static void profile_assign(int code, int i);
+static void mcu_volume(int channel, int level);
+static void mcu_tone(int band, int level);
+static void reversing(int on);
 static int car_minutes = -1;	/* the car's time of day when it last said it, in minutes; -1 not yet */
 static long car_minutes_at_ms;
 
@@ -398,9 +416,14 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 			/* iDrive (car, 2026-11-21): rotation 01 47 right, 01 46 left, one
 			 * frame per detent; keys 00 61 push, 00 62 Back, 00 63 MENU short;
 			 * 00 00 is a release. */
+			/* 15 and 16: the steering wheel's up and down, which the MCU
+			 * passes while the car is on the unit's sound (its 0x1D6 E0 and
+			 * D0; seen in the car, 2026-11-25): the next and the previous
+			 * track. */
 			char c = d[2] == 1 ? (d[3] == 0x47 ? 'r' : d[3] == 0x46 ? 'l' : 0) :
 				 d[2] == 0 ? (d[3] == 0x61 ? 'p' : d[3] == 0x62 ? 'b' : d[3] == 0x63 ? 'm' :
-					      d[3] == 0x25 ? 's' : 0) : 0;	/* 25: the key stock gave to Siri */
+					      d[3] == 0x25 ? 's' :	/* 25: the key stock gave to Siri */
+					      d[3] == 0x15 ? 'n' : d[3] == 0x16 ? 'v' : 0) : 0;
 
 			if (d[2] || d[3])
 				say("CAN key %02x %02x%s", d[2], d[3], c ? "" : " (no use for it)");
@@ -410,6 +433,8 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 			/* The car's date and time (seen in the car, 2026-11-25: 10 00 00
 			 * yy mm dd hh mm ss, about once a minute): the top band's clock,
 			 * carried on by our own between reports. */
+			if (car_minutes < 0 || car_minutes / 60 != d[6])	/* the log has no time of its own: the car's, hourly */
+				say("car time 20%02d-%02d-%02d %02d:%02d", d[3], d[4], d[5], d[6], d[7]);
 			car_minutes = d[6] * 60 + d[7];
 			car_minutes_at_ms = now_ms() - d[8] % 60 * 1000L;
 		} else if (n >= 1 && d[0] == 0x4B) {
@@ -438,6 +463,18 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 	case 0xE6:	/* MCU patch: driver profile (CAN 0x23A byte 0) */
 		if (n >= 4 && d[0] == 0x02 && d[1] == 0x3A)
 			profile_report(d[2], d[3]);
+		break;
+	case 0x8B:	/* the car shows its camera or parking view (reverse gear, the sensors): 1; no longer: 0 */
+		if (n >= 1)
+			reversing(d[0] == 1);
+		break;
+	case 0x86:	/* a volume, after 06 (asked) or 07 (set): channel, level */
+		if (n >= 2)
+			mcu_volume(d[0], d[1]);
+		break;
+	case 0x9C:	/* the tone, after 0B: 00-02 bass, mid, treble; 06 the MCU's own preset */
+		if (n >= 2)
+			mcu_tone(d[0], d[1]);
 		break;
 	}
 }
@@ -632,16 +669,11 @@ static void model_update(void)
 	model.n = nphones;
 	model.guest = profile_applied == 0xaa;
 	model.profile_phone = profile_phone(profile_applied) < 0 ? -1 : profile_phone(profile_applied);
-	model.chip = connected >= 0 ? CHIP_UP : CHIP_IDLE;
-	if (connected >= 0)
-		snprintf(chip, sizeof(chip), "%s", phones[connected].name);	/* behind the CarPlay sign */
-	else if (model.guest)
-		snprintf(chip, sizeof(chip), "Guest");
-	else if (profile_applied >= 0 && profile_number(profile_applied) && model.profile_phone < 0)
-		snprintf(chip, sizeof(chip), "No phone for profile %d", profile_number(profile_applied));
-	else
-		chip[0] = 0;	/* no chip: that no phone is connected is on the tiles (owner, 2026-11-23) */
-	model.chip_text = chip;
+	/* The profile is told by the status, on every screen, and by nothing
+	 * else: no "No phone for profile" chip (owner, 2026-11-30). Home's one
+	 * chip is a running session: the CarPlay sign and whose it is. */
+	model.profile = profile_applied >= 0 ? profile_number(profile_applied) : 0;
+	model.carplay = connected >= 0 ? phones[connected].name : "";
 	model.bt = bt_mark();
 	model.clock = "";	/* until the car has said the time */
 	if (car_minutes >= 0) {
@@ -771,29 +803,436 @@ static void play(enum ui_sound s)
 	io_sound(s);
 }
 
-/* The launcher's own settings, in the saved state: "sounds 1", "effects 0". */
+/* ---- settings ----
+ *
+ * Two kinds (owner, 2026-11-30). The unit's: its name, the steering side,
+ * developer access, "Offer other phone in CarPlay", the phones and their
+ * profiles. The driver's: how the launcher looks and sounds, the
+ * brightness, "Connect at ignition", the volumes, what the music does when
+ * the car reverses, the equaliser. All are kept.
+ *
+ * The driver's are kept four times: for each of the car's three profiles,
+ * and for nobody, which is what holds when the car does not say who drives
+ * (a unit without the MCU patch never hears). A profile's first drive
+ * starts from nobody's. A guest starts from nobody's every time, and what a
+ * guest changes lasts for the drive. Until the car has named the driver,
+ * the settings of whoever drove last are in force, so that nothing jumps
+ * when the same driver is named a second later. */
 #define SETTINGS_FILE "/data/autotop-settings"
+enum { DRIVER_NOBODY, DRIVER_GUEST = 4, DRIVERS };	/* 1-3: the car's profiles; a guest's are never written down */
+
+static const struct {
+	enum ui_setting s;
+	const char *key;	/* in the file, and in the log */
+	int min, max;
+} driver_set[] = {
+	{ SET_CONNECT_AT_IGNITION, "ignition", 0, 1 }, { SET_BRIGHTNESS, "brightness", 10, 100 },
+	{ SET_EFFECTS, "effects", 0, 1 }, { SET_SOUNDS, "sounds", 0, 2 }, { SET_SOUND_VOLUME, "sound-volume", 1, 10 },
+	{ SET_VOLUME_MEDIA, "media", 0, 40 }, { SET_VOLUME_CALL, "call", 0, 40 },
+	{ SET_VOLUME_NAVIGATION, "navigation", 0, 40 }, { SET_REVERSING, "reversing", 0, UI_REV_KEEP },
+	{ SET_VOLUME_REVERSING, "reversing-volume", 0, 40 }, { SET_EQ_PRESET, "preset", 0, UI_EQ_CUSTOM },
+	{ SET_BASS, "bass", -12, 12 }, { SET_MID, "mid", -12, 12 }, { SET_TREBLE, "treble", -12, 12 },
+};
+#define DRIVER_SET ((int)(sizeof(driver_set) / sizeof(driver_set[0])))
+
+static struct driver_settings {
+	int used;		/* somebody has driven under it */
+	int set[SET_COUNT];
+	int eq_custom[3];
+} kept[DRIVERS];
+static int set_now;		/* whose are in force (in model.set[]) */
+static int set_last;		/* the profile that drove last, 1-3; 0: none has yet */
+static int nav_ready;		/* the navigation is up: it is told when the settings change under it */
+static int config(const char *key, int fallback, int min, int max);
+
+/* "offer 1", "last 2", "seen 1", then a line for each set that is used:
+ * "p0 ignition 1 brightness 60 ... custom 0 0 0". */
+static int mcu_seen;	/* the MCU's own volumes and tone have been taken as the first values (below) */
 
 static void settings_store(void)
 {
-	char text[64];
+	char text[1536];
+	int n = snprintf(text, sizeof(text), "offer %d\nlast %d\nseen %d", model.set[SET_OFFER_OTHER_PHONE], set_last,
+			 mcu_seen);
 
-	snprintf(text, sizeof(text), "sounds %d\neffects %d", model.set[SET_SOUNDS], model.set[SET_EFFECTS]);
+	for (int p = 0; p < DRIVER_GUEST; p++) {
+		if (!kept[p].used)
+			continue;
+		n += snprintf(text + n, sizeof(text) - n, "\np%d", p);
+		for (int k = 0; k < DRIVER_SET; k++)
+			n += snprintf(text + n, sizeof(text) - n, " %s %d", driver_set[k].key, kept[p].set[driver_set[k].s]);
+		n += snprintf(text + n, sizeof(text) - n, " custom %d %d %d", kept[p].eq_custom[0], kept[p].eq_custom[1],
+			      kept[p].eq_custom[2]);
+	}
 	io_put(SETTINGS_FILE, text);
 	save_soon("setting");
 }
 
 static void settings_restore(void)
 {
-	char text[128];
-	int v;
+	char text[2048], *save = NULL;
+	int v, set;
 
 	if (read_file(rp(SETTINGS_FILE), text, sizeof(text)) <= 0)
 		return;
-	if (strstr(text, "sounds ") && sscanf(strstr(text, "sounds "), "sounds %d", &v) == 1 && v >= 0 && v <= 2)
-		model.set[SET_SOUNDS] = v;
-	if (strstr(text, "effects ") && sscanf(strstr(text, "effects "), "effects %d", &v) == 1 && v >= 0 && v <= 1)
-		model.set[SET_EFFECTS] = v;
+	for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		if (sscanf(line, "offer %d", &v) == 1) {
+			model.set[SET_OFFER_OTHER_PHONE] = v != 0;
+		} else if (sscanf(line, "last %d", &v) == 1) {
+			set_last = v >= 1 && v <= 3 ? v : 0;
+		} else if (sscanf(line, "seen %d", &v) == 1) {
+			mcu_seen = v != 0;
+		} else if (sscanf(line, "sounds %d", &v) == 1) {	/* as versions up to 10 kept the two there were */
+			if (v >= 0 && v <= 2)
+				kept[DRIVER_NOBODY].set[SET_SOUNDS] = v;
+		} else if (sscanf(line, "effects %d", &v) == 1) {
+			if (v >= 0 && v <= 1)
+				kept[DRIVER_NOBODY].set[SET_EFFECTS] = v;
+		} else if (sscanf(line, "p%d ", &set) == 1 && set >= 0 && set < DRIVER_GUEST) {
+			struct driver_settings *d = &kept[set];
+			const char *at;
+			int c[3];
+
+			if (set)	/* what its line does not say is as nobody's, whose line comes first */
+				*d = kept[DRIVER_NOBODY];
+			d->used = 1;
+			for (int k = 0; k < DRIVER_SET; k++) {
+				char key[32];
+
+				snprintf(key, sizeof(key), " %s ", driver_set[k].key);
+				at = strstr(line, key);
+				if (at && sscanf(at + strlen(key), "%d", &v) == 1 && v >= driver_set[k].min &&
+				    v <= driver_set[k].max)
+					d->set[driver_set[k].s] = v;
+			}
+			at = strstr(line, " custom ");
+			if (at && sscanf(at, " custom %d %d %d", &c[0], &c[1], &c[2]) == 3)
+				for (int k = 0; k < 3; k++)
+					if (c[k] >= -12 && c[k] <= 12)
+						d->eq_custom[k] = c[k];
+		}
+	}
+}
+
+/* The MCU's backlight is 0-99; stock's start frame is 61 3c, our 60 %. */
+static void backlight(void)
+{
+	static int sent = -1;
+	int v = model.set[SET_BRIGHTNESS] > 99 ? 99 : model.set[SET_BRIGHTNESS];
+
+	if (v != sent)
+		mcu1(0x61, v);
+	sent = v;
+}
+
+/* ---- the volume and the tone (docs/audio-controls-investigation.md) ----
+ *
+ * The MCU has both (its TDA7719). Volume: 07 00 <0-40> sets the level of
+ * what plays, about a decibel a step below 31; 0 is very quiet, not
+ * silence. By itself the MCU drops to 0 while the car reverses (what the
+ * driver heard as "almost mute" until version 10); 1B 00 01 tells it not
+ * to, and the launcher does what the driver chose instead. The MCU's other
+ * two levels (calls, navigation) belong to its own Bluetooth calls and to a
+ * navigation that is not CarPlay's: with CarPlay as the source it never
+ * turns to them (its command 14 does nothing then). So the launcher puts
+ * the one level where the moment wants it: a call's, the reversing one, a
+ * navigation prompt's, or the music's.
+ *
+ * Tone: 0B 00 <band> <0-24>, 12 flat. Every one of them makes the MCU write
+ * its settings to its flash, so a band is sent only when it differs from
+ * what the MCU says it has (0B 01 06 asks), and a change by hand only once
+ * the hand has rested. */
+static int call_on, tel_on;	/* CarPlay: a call (12/13); its sound (37/38) */
+static int prompt_on;		/* CarPlay speaks a direction (35/36) */
+static long prompt_at_ms;
+static int music_on;		/* CarPlay plays music (39/40) */
+static int reversing_now;	/* the car shows its camera or parking view */
+static int resume_after;	/* we paused the music for it, and it was playing */
+static int audio_ready;		/* the first start's look at the MCU is over: ours may be sent */
+static int volume_sent = -1;
+static int mcu_eq[3] = { -1, -1, -1 };	/* the tone as the MCU last said it; -1: not yet */
+static int eq_asked, eq_writes;
+static long eq_due_ms;		/* a change by hand is sent then */
+#define EQ_SETTLE_MS 700
+#define EQ_WRITES_MAX 120	/* in one run of the launcher: nothing may wear the MCU's flash by mistake */
+
+static int volume_wanted(void)
+{
+	if (call_on || tel_on)
+		return model.set[SET_VOLUME_CALL];
+	if (reversing_now && model.set[SET_REVERSING] == UI_REV_LOWER)
+		return model.set[SET_VOLUME_REVERSING];
+	if (prompt_on)
+		return model.set[SET_VOLUME_NAVIGATION];
+	return model.set[SET_VOLUME_MEDIA];
+}
+
+static void volume_apply(void)
+{
+	int v = volume_wanted();
+
+	if (!audio_ready || v == volume_sent)
+		return;
+	volume_sent = v;
+	mcu2(0x07, 0x00, v);
+}
+
+static void eq_apply(void)
+{
+	if (!audio_ready)
+		return;
+	if (mcu_eq[0] < 0 || mcu_eq[1] < 0 || mcu_eq[2] < 0) {	/* what does the MCU have? Its answer brings us back */
+		unsigned char ask[2] = { 0x01, 0x06 };
+
+		eq_asked = 1;
+		mcu_send(0x0B, ask, 2);
+		return;
+	}
+	for (int k = 0; k < 3; k++) {
+		int want = model.set[SET_BASS + k] + 12;
+		unsigned char d[3] = { 0x00, k, want };
+
+		if (mcu_eq[k] == want)
+			continue;
+		if (eq_writes >= EQ_WRITES_MAX) {
+			say("equaliser: %d changes in this run, no more are sent", eq_writes);
+			return;
+		}
+		eq_writes++;
+		mcu_eq[k] = want;
+		mcu_send(0x0B, d, 3);
+	}
+}
+
+static void cp_key(int key)	/* carplay's requestKeyValue: 3 Back, 4 Siri, 5 play, 6 pause, 7 next, 8 previous */
+{
+	struct dbm_arg a[1] = { { 'i', key, 0 } };
+
+	io_call(CP_DEST, CP_PATH, CP_IFACE, "requestKeyValue", a, 1);
+}
+
+/* The car's camera or parking view came or went (MCU 8B). "Lower": the
+ * reversing level while it lasts. "Pause": the music is paused, and started
+ * again afterwards if it was playing; not during a call. */
+static void reversing(int on)
+{
+	if (on == reversing_now)
+		return;
+	reversing_now = on;
+	say("the car's parking view: %s", on ? "on" : "off");
+	if (on) {
+		resume_after = 0;
+		if (model.set[SET_REVERSING] == UI_REV_PAUSE && state == UP && !call_on && !tel_on) {
+			resume_after = music_on;
+			cp_key(6);
+			say("reversing: music paused%s", resume_after ? "" : " (none was playing: none will be started)");
+		}
+	} else if (resume_after) {
+		resume_after = 0;
+		if (state == UP) {
+			cp_key(5);
+			say("reversing over: music on again");
+		}
+	}
+	volume_apply();
+}
+
+/* The session's sound is over (it ended, or was ended). */
+static void session_sound_over(void)
+{
+	call_on = tel_on = prompt_on = music_on = resume_after = 0;
+	volume_apply();
+}
+
+/* The first start of this software on a unit takes the MCU's own values as
+ * the settings to begin with, so that nothing sounds different until the
+ * driver changes it: the volumes (06 asks; 86 answers) and the tone, which
+ * is the driver's own from stock's days. They go into every set. */
+static int seen_parts;	/* 1 the music's level, 2 the calls', 4 8 16 the three bands */
+static long adopt_by_ms;	/* the MCU has until then to say them */
+
+static void adopt(enum ui_setting s, int v)
+{
+	for (int p = 0; p < DRIVERS; p++)
+		kept[p].set[s] = v;
+	model.set[s] = v;
+}
+
+static void adopt_check(void)
+{
+	int band[3];
+
+	if (seen_parts != 31)
+		return;
+	for (int k = 0; k < 3; k++)
+		band[k] = model.set[SET_BASS + k];
+	adopt(SET_EQ_PRESET, ui_nav_preset(band));
+	for (int p = 0; p < DRIVERS; p++)
+		memcpy(kept[p].eq_custom, band, sizeof(band));
+	memcpy(model.eq_custom, band, sizeof(band));
+	mcu_seen = 1;
+	adopt_by_ms = 0;
+	audio_ready = 1;
+	say("the MCU's own volumes and tone taken as the settings to begin with");
+	settings_store();
+	volume_apply();
+	if (nav_ready)
+		ui_nav_settings();
+}
+
+static void mcu_volume(int channel, int level)
+{
+	say("MCU volume %d: %d", channel, level);
+	if (mcu_seen || !adopt_by_ms || level > 40)
+		return;
+	if (channel == 0) {
+		adopt(SET_VOLUME_MEDIA, level);
+		adopt(SET_VOLUME_NAVIGATION, level);
+		adopt(SET_VOLUME_REVERSING, level * 7 / 10);	/* stock's 21 beside 30 */
+		seen_parts |= 1;
+	} else if (channel == 1) {
+		adopt(SET_VOLUME_CALL, level);
+		seen_parts |= 2;
+	}
+	adopt_check();
+}
+
+static void mcu_tone(int band, int level)
+{
+	say("MCU tone %d: %d", band, level);
+	if (band > 2 || level > 24)
+		return;
+	mcu_eq[band] = level;
+	if (!mcu_seen && adopt_by_ms) {
+		adopt(SET_BASS + band, level - 12);
+		seen_parts |= 4 << band;
+		adopt_check();
+	} else if (eq_asked && mcu_eq[0] >= 0 && mcu_eq[1] >= 0 && mcu_eq[2] >= 0) {
+		eq_asked = 0;
+		eq_apply();
+	}
+}
+
+/* At the launcher's start, after stock's frames. */
+static void audio_start(void)
+{
+	mcu2(0x1B, 0x00, 0x01);	/* the MCU leaves the level alone when the car reverses */
+	if (mcu_seen) {
+		audio_ready = 1;
+		volume_apply();
+		eq_apply();
+	} else {
+		unsigned char ask[2] = { 0x01, 0x06 };
+
+		mcu1(0x06, 0x00);
+		mcu1(0x06, 0x01);
+		mcu_send(0x0B, ask, 2);
+		adopt_by_ms = now_ms() + 2000;
+	}
+}
+
+static void audio_tick(void)
+{
+	if (adopt_by_ms && now_ms() >= adopt_by_ms) {
+		adopt_by_ms = 0;
+		audio_ready = 1;	/* for this run; the next start asks again */
+		say("the MCU did not say its volumes and tone: the settings as they stand");
+		volume_apply();
+	}
+	if (eq_due_ms && now_ms() >= eq_due_ms) {
+		eq_due_ms = 0;
+		eq_apply();
+	}
+	if (prompt_on && now_ms() - prompt_at_ms > 60000) {	/* its end was never said */
+		prompt_on = 0;
+		volume_apply();
+	}
+}
+
+/* What is in force reaches the unit; nothing is sent that was sent already. */
+static void settings_apply(void)
+{
+	backlight();
+	io_sound_volume(model.set[SET_SOUND_VOLUME]);
+	volume_apply();
+	eq_due_ms = 0;
+	eq_apply();
+	if (nav_ready)
+		ui_nav_settings();
+}
+
+/* Somebody's settings come into force. */
+static void settings_use(int who)
+{
+	struct driver_settings *d = &kept[who];
+
+	if (who == DRIVER_GUEST || !d->used) {
+		*d = kept[DRIVER_NOBODY];
+		d->used = 1;
+	}
+	set_now = who;
+	for (int k = 0; k < DRIVER_SET; k++)
+		model.set[driver_set[k].s] = d->set[driver_set[k].s];
+	memcpy(model.eq_custom, d->eq_custom, sizeof(model.eq_custom));
+	if (who == DRIVER_GUEST)
+		say("settings: a guest's, for this drive");
+	else
+		say("settings: %s%.0d", who ? "profile " : "nobody's", who);
+	settings_apply();
+}
+
+/* The car has said who drives. */
+static void settings_follow(int code)
+{
+	int who = code == 0xaa ? DRIVER_GUEST : profile_number(code);
+	int first = who != DRIVER_GUEST && !kept[who].used;	/* this profile's first drive: its set is made now */
+
+	if (who == set_now && who != DRIVER_GUEST)
+		return;
+	settings_use(who);
+	if (who >= 1 && who <= 3 && (who != set_last || first)) {
+		set_last = who;
+		settings_store();
+	}
+}
+
+/* The driver changed a setting (it is in model.set[] already). */
+static void setting_changed(int s, int value)
+{
+	const char *key = NULL;
+
+	for (int k = 0; k < DRIVER_SET; k++)
+		if ((int)driver_set[k].s == s)
+			key = driver_set[k].key;
+	if (!key)
+		return;
+	say("setting %s: %d", key, value);
+	switch (s) {
+	case SET_BRIGHTNESS:
+		backlight();
+		break;
+	case SET_SOUND_VOLUME:
+		io_sound_volume(value);
+		break;
+	case SET_VOLUME_MEDIA:
+	case SET_VOLUME_CALL:
+	case SET_VOLUME_NAVIGATION:
+	case SET_VOLUME_REVERSING:
+	case SET_REVERSING:
+		volume_apply();
+		break;
+	case SET_EQ_PRESET:
+	case SET_BASS:
+	case SET_MID:
+	case SET_TREBLE:
+		eq_due_ms = now_ms() + EQ_SETTLE_MS;
+		break;
+	}
+	for (int k = 0; k < DRIVER_SET; k++)
+		kept[set_now].set[driver_set[k].s] = model.set[driver_set[k].s];
+	memcpy(kept[set_now].eq_custom, model.eq_custom, sizeof(model.eq_custom));
+	if (set_now != DRIVER_GUEST)
+		settings_store();
 }
 
 /* Forget (design/screens.md). gocsdk drops a pairing and its keys on
@@ -1253,6 +1692,11 @@ static void carplay_down(void)
 	int was_switch = state == SWITCHING, was_up = state == UP;
 
 	audio("releaseAudioSource", 4);
+	/* A session that was up and ended without our asking: kept on the state
+	 * partition with the last of the log, since the driver cannot hand the
+	 * log over before the ignition is off. */
+	if (was_up)
+		io_fault("CarPlay session ended unasked");
 	switch_started = 0;
 	start_fails = was_up ? 0 : start_fails + 1;
 	if (!was_switch)
@@ -1401,12 +1845,33 @@ static void link_status(int type, int status)
 	case 12:	/* CarPlay call starts: call audio source, as stock */
 		audio("requestAudioSource", 5);
 		say("call audio");
+		call_on = 1;
+		volume_apply();	/* the calls' level */
 		break;
 	case 13:	/* call ends: back to projection media */
 		audio("releaseAudioSource", 5);
 		if (state == UP)
 			audio("requestAudioSource", 4);
 		say("call ended");
+		call_on = 0;
+		volume_apply();
+		break;
+	case 37:	/* a call's sound starts and stops (ringing counts) */
+	case 38:
+		tel_on = status == 37;
+		volume_apply();
+		break;
+	case 35:	/* CarPlay speaks a direction: the navigation level while it does */
+	case 36:
+		prompt_on = status == 35;
+		prompt_at_ms = now_ms();
+		volume_apply();
+		break;
+	case 39:	/* music plays, or no longer */
+	case 40:
+		music_on = status == 39;
+		if (music_on)	/* started by hand while reversing: nothing of ours to start again */
+			resume_after = 0;
 		break;
 	case 63:	/* CarPlay's car icon: the phone hands the screen back */
 		phone_screen = 0;
@@ -1423,6 +1888,7 @@ static void link_status(int type, int status)
 		picture_to_car();
 		break;
 	case 2: case 5: case 7: case 8:
+		session_sound_over();
 		/* The old session's statuses after our own stop (5, -1001, 8 within
 		 * a second) are not the new start failing (2026-11-20). */
 		if (state == SWITCHING && (!switch_started || now() - stopped_at <= 3)) {
@@ -1635,6 +2101,7 @@ static void profile_report(int p, int fresh)
 	int first = profile_applied < 0;
 	profile_applied = p;
 	decided = 1;
+	settings_follow(p);	/* this driver's settings, "Connect at ignition" among them */
 	int m = profile_phone(p);
 	if (m == PROFILE_UNMAPPED) {
 		say("car profile %02x: no phone for it; waiting for a choice", p);
@@ -2105,19 +2572,13 @@ static void on_event(enum ui_event ev, int arg, int value)
 		disconnect();
 		break;
 	case UI_EV_SETTING:
-		if (arg == SET_BRIGHTNESS) {
-			mcu1(0x61, value * 99 / 100);	/* the MCU's backlight: 0-99 */
-			say("brightness %d", value);
-		} else if (arg == SET_STEERING_RIGHT) {
+		if (arg == SET_STEERING_RIGHT) {	/* the unit's own, each kept where it belongs */
 			rhd = value;	/* CarPlay's layout follows at its next start */
 			io_put("/etc/driverDirection", rhd ? "1" : "0");
 			save_soon("setting");
 			say("steering side: %s", rhd ? "right" : "left");
-		} else if (arg == SET_EFFECTS) {
-			say("visual effects: %s", value ? "on" : "off");
-			settings_store();
-		} else if (arg == SET_SOUNDS) {
-			say("launcher sounds: level %d", value);
+		} else if (arg == SET_OFFER_OTHER_PHONE) {
+			say("offer other phone in CarPlay: %s", value ? "on" : "off");
 			settings_store();
 		} else if (arg == SET_DEVELOPER) {	/* kept by the system's own script, not with our settings */
 			say("developer access: %s", value ? "on" : "off");
@@ -2129,6 +2590,8 @@ static void on_event(enum ui_event ev, int arg, int value)
 			if (state == IDLE)
 				io_rotate_ap();
 			save_soon("setting");
+		} else {
+			setting_changed(arg, value);	/* the driver's */
 		}
 		break;
 	case UI_EV_REBOOT:
@@ -2164,6 +2627,14 @@ static void on_event(enum ui_event ev, int arg, int value)
  * push; b Back; m short MENU. */
 void core_key(char c)
 {
+	if (c == 'n' || c == 'v') {
+		/* The steering wheel's up and down: the next and the previous
+		 * track, as stock's launcher passed them (carplay's keys 7 and
+		 * 8), whichever picture is on the screen. */
+		if (state == UP)
+			cp_key(c == 'n' ? 7 : 8);
+		return;
+	}
 	if (!ui_ok)
 		return;
 	if (pic_source == 0 && ui_frame_layer_now() == LAYER_SCREEN) {
@@ -2197,8 +2668,7 @@ void core_key(char c)
 			cp_wheel(1, 0);
 			cp_wheel(0, 0);
 		} else if (c == 'b' || c == 's') {
-			struct dbm_arg a[1] = { { 'i', c == 'b' ? 3 : 4, 0 } };
-			io_call(CP_DEST, CP_PATH, CP_IFACE, "requestKeyValue", a, 1);
+			cp_key(c == 'b' ? 3 : 4);
 		}
 	}
 }
@@ -2266,29 +2736,30 @@ static int config(const char *key, int fallback, int min, int max)
 	return n < min ? min : n > max ? max : n;
 }
 
-/* The settings. Until the unit has writable state they live in RAM: they
- * start from the configuration and hold until power-off. What is not wired
- * yet is shown switched off. */
+/* The settings at the start: what was kept, over what the configuration and
+ * stock's own values give; in force are those of whoever drove last. */
 static void settings_start(void)
 {
-	static const enum ui_setting off[] = {
-		SET_CONNECT_AT_IGNITION,	/* needs writable state: CONNECT_AT_IGNITION in PLANA.CFG meanwhile */
-		SET_VOLUME_MEDIA, SET_VOLUME_CALL, SET_VOLUME_NAVIGATION, SET_BASS, SET_MID, SET_TREBLE,	/* MCU 07, 0B */
-	};
+	struct driver_settings *d = &kept[DRIVER_NOBODY];
 	char dir[8] = "0";
 
 	if (read_file(rp("/etc/driverDirection"), dir, sizeof(dir)) > 0)
 		rhd = dir[0] == '1';
-	model.set[SET_CONNECT_AT_IGNITION] = config("CONNECT_AT_IGNITION", 1, 0, 1);
+	memset(kept, 0, sizeof(kept));
+	d->used = 1;
+	d->set[SET_CONNECT_AT_IGNITION] = config("CONNECT_AT_IGNITION", 1, 0, 1);
+	d->set[SET_BRIGHTNESS] = 60;	/* the start frame's 61 3c */
+	d->set[SET_EFFECTS] = config("VISUAL_EFFECTS", 1, 0, 1);	/* Full: the unit holds it (measured and seen, 2026-11-23) */
+	d->set[SET_SOUNDS] = 1;	/* "Actions": everything but the per-detent tick */
+	d->set[SET_SOUND_VOLUME] = 5;
+	/* 30 and 21 of 40 is how stock had them on the unit this was made on;
+	 * the first start takes the MCU's own in their place (mcu_seen). */
+	d->set[SET_VOLUME_MEDIA] = d->set[SET_VOLUME_CALL] = d->set[SET_VOLUME_NAVIGATION] = 30;
+	d->set[SET_VOLUME_REVERSING] = 21;
 	model.set[SET_OFFER_OTHER_PHONE] = config("OFFER_OTHER_PHONE", 1, 0, 1);
-	model.set[SET_EFFECTS] = config("VISUAL_EFFECTS", 1, 0, 1);	/* Full: the unit holds it (measured and seen, 2026-11-23) */
-	model.set[SET_SOUNDS] = 1;	/* "Actions": everything but the per-detent tick */
-	settings_restore();	/* what the driver chose stands */
+	settings_restore();	/* what was chosen stands */
 	bench = config("BENCH", 0, 0, 1);
-	model.set[SET_BRIGHTNESS] = 60;	/* the start frame's 61 3c */
-	model.set[SET_VOLUME_MEDIA] = model.set[SET_VOLUME_CALL] = model.set[SET_VOLUME_NAVIGATION] = 50;
-	for (size_t k = 0; k < sizeof(off) / sizeof(off[0]); k++)
-		model.set_off[off[k]] = 1;
+	settings_use(kept[set_last].used ? set_last : DRIVER_NOBODY);
 	model.name_off = model.profile_off = model.forget_off = 1;
 	/* A name and a forgotten phone need the state to be kept; at the bench
 	 * they can be tried without. */
@@ -2299,7 +2770,22 @@ static void settings_start(void)
 
 	model.can_develop = dev & 1;
 	model.set[SET_DEVELOPER] = (dev >> 1) & 1;
-	model.kernel = "Linux 4.19";
+	/* What runs, as System info shows it: the app's version, when it was
+	 * built and from which commit (the build's, CMakeLists.txt); the
+	 * image's system level; the kernel as it names itself. */
+	static char about_app[72], about_system[16], about_kernel[56];
+	struct io_about about;
+
+	io_about(&about);
+	snprintf(about_app, sizeof(about_app), "%d%s%s%s%s", about.app, *APP_BUILD ? " \xC2\xB7 " : "", APP_BUILD,
+		 *APP_COMMIT ? " \xC2\xB7 " : "", APP_COMMIT);
+	snprintf(about_system, sizeof(about_system), "%d", about.system);
+	snprintf(about_kernel, sizeof(about_kernel), "Linux %s", about.kernel);
+	say("app version %d (built %s, commit %s), system version %d, kernel %s", about.app, *APP_BUILD ? APP_BUILD : "?",
+	    *APP_COMMIT ? APP_COMMIT : "?", about.system, about.kernel);
+	model.app = about_app;
+	model.system = about_system;
+	model.kernel = about_kernel;
 	model.processor = "ARK1668";
 	model.panel = "1280 \xC3\x97 480";
 }
@@ -2317,11 +2803,13 @@ void core_start(int ui)
 		cp_link(24);
 		io_rotate_ap();
 	}
-	/* Stock's start frames: status, backlight 60, version, source fc. */
+	/* Stock's start frames: status, backlight (60 unless the driver chose
+	 * another), version, source fc. Then ours for the sound. */
 	mcu1(0x01, 0x00);
-	mcu1(0x61, 0x3c);
+	settings_start();
 	mcu1(0x02, 0x01);
 	mcu1(0x04, 0xfc);
+	audio_start();
 	if (access(rp("/tmp/bluetoothaddress"), F_OK))
 		copy_file(rp("/data/bluetoothaddress"), rp("/tmp/bluetoothaddress"));
 	bt_open();
@@ -2336,7 +2824,6 @@ void core_start(int ui)
 		profile_store();
 		save_soon("driver profiles");
 	}
-	settings_start();
 	/* Start-up (owner, 2026-11-21): nothing connects by itself until the
 	 * car has said which driver profile is active, and then only that
 	 * profile's phone. Until then, and if the profile has none: no phone
@@ -2346,6 +2833,7 @@ void core_start(int ui)
 		long t0 = now_ms();
 
 		ui_nav_init(&model, on_event);
+		nav_ready = 1;
 		show_home(UI_FOCUS_DEFAULT);
 		ui_display_draw_now();	/* now, and timed: the first drawing also makes the glyphs */
 		say("Home drawn in %ld ms (%d phones)", now_ms() - t0, nphones);
@@ -2441,6 +2929,7 @@ void core_tick(void)
 	bt_mark_tick();
 	update_tick();
 	app_confirm_tick();
+	audio_tick();
 	if (reveal_at_ms && now_ms() >= reveal_at_ms &&
 	    (reveal_frames < 0 || io_vdec_frames() >= reveal_frames || now_ms() >= reveal_limit_ms)) {
 		reveal_at_ms = 0;

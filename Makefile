@@ -5,7 +5,12 @@ IMAGE ?= autotop-bm168-build:1
 VOLUME ?= autotop-bm168-work
 export IMAGE VOLUME
 ROOT := $(CURDIR)
+# What the launcher's System info says of the app: when it was built (UTC) and
+# from which commit, with a + if the tree had changes that are not committed.
+APP_BUILD := $(shell date -u '+%Y-%m-%d %H:%M')
+APP_COMMIT := $(shell git rev-parse --short=7 HEAD 2> /dev/null)$(shell git diff --quiet HEAD 2> /dev/null || echo +)
 DOCKER_RUN = docker run --rm --platform linux/amd64 --network none \
+  -e APP_BUILD="$(APP_BUILD)" -e APP_COMMIT="$(APP_COMMIT)" \
   --mount "type=bind,src=$(ROOT),dst=/project,readonly" \
   --mount "type=bind,src=$(ROOT)/dist,dst=/out" \
   --mount "type=volume,src=$(VOLUME),dst=/work" $(IMAGE)

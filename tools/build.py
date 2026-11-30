@@ -88,7 +88,9 @@ def configure(work, desktop=False, snap=False):
             '-DCMAKE_BUILD_TYPE=Release', f'-DLVGL_SOURCE_DIR={work / "lvgl"}',
             f'-DINTER_DIR={work / "inter"}',
             '-DAUTOTOP_DESKTOP=' + ('ON' if desktop else 'OFF'),
-            '-DAUTOTOP_SNAP=' + ('ON' if snap else 'OFF')]
+            '-DAUTOTOP_SNAP=' + ('ON' if snap else 'OFF'),
+            # what System info says of the app (the Makefile gives both)
+            '-DAPP_BUILD=' + os.environ.get('APP_BUILD', ''), '-DAPP_COMMIT=' + os.environ.get('APP_COMMIT', '')]
     if not desktop and not snap:
         unpack('toolchain', work / 'toolchain')
         args += [f'-DCMAKE_TOOLCHAIN_FILE={ROOT / "cmake/arm-musl.cmake"}']

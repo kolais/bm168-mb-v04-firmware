@@ -25,6 +25,7 @@
 #include <sys/mman.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -462,6 +463,18 @@ static void sound_open(void)
 	say("sounds: player started");
 }
 
+/* The sounds' gain in 1/256: 3 dB a step either side of level 5. The
+ * samples peak near an eighth of full scale, so the loudest step still
+ * fits; the sum is limited all the same. */
+static int sound_gain = 256;
+
+void io_sound_volume(int level)
+{
+	static const int gains[10] = { 64, 91, 128, 181, 256, 362, 511, 721, 1019, 1440 };
+
+	sound_gain = gains[level < 1 ? 0 : level > 10 ? 9 : level - 1];
+}
+
 void io_sound(int which)
 {
 	static int16_t block[SOUND_BLOCK * 4];
@@ -490,7 +503,11 @@ void io_sound(int which)
 			return;
 		busy_until_ms = (busy_until_ms > now ? busy_until_ms : now) + length;
 	}
-	memcpy(block, s->pcm, s->frames * sizeof(block[0]));
+	for (int i = 0; i < s->frames; i++) {
+		int v = s->pcm[i] * sound_gain / 256;
+
+		block[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+	}
 	memset(block + s->frames, 0, (frames - s->frames) * sizeof(block[0]));
 	/* All of it or none: a pipe takes a write of this size whole when it has
 	 * the room, and refuses it when it has not. */
@@ -569,6 +586,39 @@ static void app_confirm_now(void)
 void io_app_confirm(void)
 {
 	detached(app_confirm_now);
+}
+
+/* ---- a fault's record (recovery/plan-a/fault-save, on the state partition) ---- */
+
+static void fault_now(void)
+{
+	int rc = system("/opt/autotop/bin/fault-save \"$FAULT_WHAT\" > /tmp/fault-save.log 2>&1");
+
+	say("fault record %s (exit %d)", rc == 0 ? "kept" : "NOT kept", WIFEXITED(rc) ? WEXITSTATUS(rc) : -1);
+}
+
+void io_fault(const char *what)
+{
+	setenv("FAULT_WHAT", what, 1);	/* words of our own; the shell does not read them as its own */
+	detached(fault_now);
+}
+
+/* What runs (recovery/plan-a/app-slot keeps the app's version in RAM: "a 11"
+ * for a kept bundle, "builtin 10" for the image's own). */
+void io_about(struct io_about *a)
+{
+	struct utsname u;
+	char text[32] = "";
+
+	memset(a, 0, sizeof(*a));
+	if (read_file("/mnt/app/running", text, sizeof(text)) > 0)
+		sscanf(text, "%*s %d", &a->app);
+	if (!a->app && read_file("/opt/autotop/app-version", text, sizeof(text)) > 0)
+		a->app = atoi(text);
+	if (read_file("/opt/autotop/system-level", text, sizeof(text)) > 0)
+		a->system = atoi(text);
+	if (!uname(&u))
+		snprintf(a->kernel, sizeof(a->kernel), "%.*s", (int)sizeof(a->kernel) - 1, u.release);
 }
 
 /* ---- developer access (recovery/plan-a/dev-access, part of the system) ---- */

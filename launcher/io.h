@@ -37,8 +37,11 @@ void io_put(const char *path, const char *text);	/* a small file under the stock
 int io_state_kept(void);		/* the unit has its state partition: what is saved comes back */
 void io_state_save(void);		/* keep the unit's changed state across power-off; does not wait */
 void io_sound(int which);		/* one of enum ui_sound, mixed over whatever plays; never waits */
+void io_sound_volume(int level);	/* their loudness, 1-10: 3 dB a step, 5 as the sounds were made */
 /* App updates (recovery/plan-a/app-slot, launcher/update.h). */
 void io_app_confirm(void);		/* the app that runs is good: a trial of it is over; does not wait */
+void io_fault(const char *what);		/* keep a short record of a fault across power-off (the logs are in RAM);
+					 * does not wait */
 int io_dev_state(void);			/* developer access (recovery/plan-a/dev-access): 1 the image has a key for it, +2 it is on */
 void io_dev_access(int on);		/* switch it, now and for the starts to come; does not wait. While it is on,
 					 * io_rotate_ap() gives the same passphrase every time: one made when it
@@ -50,6 +53,14 @@ int io_update_status(char *line, int n);	/* the receiver's one line ("waiting", 
 int io_ap_clients(void);		/* phones on the access point now (waits a moment for hostapd); -1 unknown */
 void io_ap_info(char *ssid, int ssid_n, char *psk, int psk_n);	/* the access point as a phone joins it: for the
 					 * screen only, never for the log */
+/* What runs, for System info and the log: the app's version (the kept
+ * bundle's, else the image's own; 0 unknown), the image's system level, the
+ * kernel's release. */
+struct io_about {
+	int app, system;
+	char kernel[40];
+};
+void io_about(struct io_about *a);
 void io_fb_clear(void);			/* no UI: make the GUI layer transparent */
 void io_reboot(void);			/* sync and restart the unit */
 

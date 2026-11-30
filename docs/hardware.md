@@ -72,6 +72,34 @@ with the MCU frame `AA 55 00 04 4C 00 00 B0`; the launcher sends it when it
 has something to show. With no car connected the panel shows the MCU's own
 "BMW / Check Signal" text until then.
 
+## The sound
+
+The MCU has the analog volume and the tone (a TDA7719). The launcher drives
+them with these frames, each `AA 55 00 <length> <command> <data> <checksum>`;
+the MCU proxy passes only the ones listed in `recovery/plan-a/plana-up.sh`.
+
+| Command | What |
+| --- | --- |
+| `07 00 <0-40>` | the level of what plays: one decibel a step up to 31, full above it; 0 is very quiet, not silence. The MCU answers `86 00 <level>` |
+| `06 <channel>` | ask a level; the answer is `86 <channel> <level>` |
+| `1B 00 <v>` | 0: the MCU drops the level to 0 by itself while the car reverses (as it starts); anything else: it leaves the level alone |
+| `0B 00 <band> <0-24>` | bass (0), middle (1), treble (2); 12 is flat. **Each one makes the MCU write its settings to its flash** |
+| `0B 01 06` | ask the tone; the answers are `9C 06 <preset>`, `9C 00`, `9C 01`, `9C 02 <value>` |
+
+The MCU reports `8B 01` when the car shows its camera or parking view and
+`8B 00` when it no longer does. The steering wheel's up and down arrive as
+keys `15` and `16` (`D0 4B 81 00 15`) while the car is on the unit's sound.
+
+The MCU has two more volume channels (telephone, navigation) that it turns
+to for its own Bluetooth calls and for a navigation that is not CarPlay's.
+With CarPlay as the source it never does, so the launcher moves the one
+level itself: for a call, for a spoken direction, for reversing.
+
+This part is new in app version 11. The frames are from reading the MCU's
+firmware and the stock launcher; the reversing report and CarPlay's status
+for a spoken direction had not yet been seen on the road when it was
+written.
+
 ## MCU
 
 SWD on a four-hole header marked `GND`, `CLK`, `DIO`, `3V3` (the boards have

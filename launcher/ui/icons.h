@@ -9,6 +9,7 @@ extern const lv_image_dsc_t icon_chevron_left_32;
 extern const lv_image_dsc_t icon_settings_32;
 extern const lv_image_dsc_t icon_bluetooth_28;
 extern const lv_image_dsc_t icon_bluetooth_connected_28;
+extern const lv_image_dsc_t icon_user_28;
 extern const lv_image_dsc_t icon_carplay_24;
 extern const lv_image_dsc_t icon_chevron_right_28;
 extern const lv_image_dsc_t icon_check_28;

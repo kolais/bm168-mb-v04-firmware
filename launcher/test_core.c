@@ -27,7 +27,7 @@
 
 /* ---- what launcherd did, in order ---- */
 
-static char did[2048][120];
+static char did[2048][200];
 static int n_did, cursor, verbose, fails, checks;
 static long clock_ms = 1000;
 
@@ -117,6 +117,21 @@ int io_mcu_open(void)
 	return 1;
 }
 
+/* The MCU's volume and tone, for a scenario that lets it answer (mcu_answers):
+ * what it holds, and its replies, which reach launcherd at the next pass. */
+static int mcu_answers, mcu_volumes[3] = { 28, 26, 20 }, mcu_tones[3] = { 18, 12, 21 };
+static unsigned char mcu_replies[32][3];
+static int n_mcu_replies;
+
+static void mcu_reply(int cmd, int a, int b)
+{
+	if (n_mcu_replies < 32) {
+		mcu_replies[n_mcu_replies][0] = cmd;
+		mcu_replies[n_mcu_replies][1] = a;
+		mcu_replies[n_mcu_replies++][2] = b;
+	}
+}
+
 int io_mcu_write(const unsigned char *f, int n)
 {
 	char s[100] = "mcu";	/* command and data, without the frame around them */
@@ -124,6 +139,21 @@ int io_mcu_write(const unsigned char *f, int n)
 	for (int i = 4; i < n - 1; i++)
 		snprintf(s + strlen(s), sizeof(s) - strlen(s), " %02x", f[i]);
 	rec("%s", s);
+	if (!mcu_answers)
+		return 0;
+	if (f[4] == 0x06 && f[5] < 3) {
+		mcu_reply(0x86, f[5], mcu_volumes[f[5]]);
+	} else if (f[4] == 0x07 && f[5] < 3) {
+		mcu_volumes[f[5]] = f[6];
+		mcu_reply(0x86, f[5], f[6]);
+	} else if (f[4] == 0x0B && f[5] == 1 && f[6] == 6) {
+		mcu_reply(0x9C, 6, 5);
+		for (int k = 0; k < 3; k++)
+			mcu_reply(0x9C, k, mcu_tones[k]);
+	} else if (f[4] == 0x0B && f[5] == 0 && f[6] < 3) {
+		mcu_tones[f[6]] = f[7];
+		mcu_reply(0x9C, f[6], f[7]);
+	}
 	return 0;
 }
 
@@ -194,11 +224,19 @@ static void put(const char *rel, const char *text);
 
 void io_put(const char *path, const char *text)
 {
-	char line[200];
+	char line[2048];
 
-	rec("put %s %s", path, text);
+	if (strstr(path, "autotop-settings"))	/* long: its first line here, the rest by kept() */
+		rec("put %s %.*s", path, (int)strcspn(text, "\n"), text);
+	else
+		rec("put %s %s", path, text);
 	snprintf(line, sizeof(line), "%s\n", text);
 	put(path, line);
+}
+
+void io_sound_volume(int level)
+{
+	rec("sound level %d", level);
 }
 
 void io_sound(int which)
@@ -218,6 +256,11 @@ int io_state_kept(void)
 void io_app_confirm(void)
 {
 	rec("app confirm");
+}
+
+void io_fault(const char *what)
+{
+	rec("fault %s", what);
 }
 
 static int dev_state;	/* a scenario's image: 1 built with a developer's key, +2 access is on */
@@ -269,6 +312,13 @@ void io_ap_info(char *ssid, int ssid_n, char *psk, int psk_n)
 void io_state_save(void)
 {
 	rec("state save");
+}
+
+void io_about(struct io_about *a)
+{
+	a->app = 11;
+	a->system = 2;
+	snprintf(a->kernel, sizeof(a->kernel), "4.19.94");
 }
 
 void io_fb_clear(void)
@@ -437,14 +487,50 @@ static void remove_root(void)
 /* ---- what the outside does ---- */
 
 /* Time passes, in the 10 ms passes of the unit's loop. */
+static void mcu(int cmd, int n, ...);
+
 static void run(int ms)
 {
 	for (long end = clock_ms + ms; clock_ms < end;) {
 		clock_ms += 10;
+		for (int i = 0; i < n_mcu_replies; i++)
+			if (mcu_replies[i][0] == 0x86)
+				mcu(0x86, 2, mcu_replies[i][1], mcu_replies[i][2]);
+			else
+				mcu(0x9C, 5, mcu_replies[i][1], mcu_replies[i][2], 0, 0, 0);
+		n_mcu_replies = 0;
 		core_flush();
 		core_tick();
 		note_screen();
 	}
+}
+
+/* A line of the kept settings ("p0", "last", ...) has `what` in it. */
+static int kept(const char *line, const char *what)
+{
+	char path[200], text[2048], *at, *end;
+	FILE *f;
+	size_t n;
+
+	snprintf(path, sizeof(path), "%s/data/autotop-settings", root);
+	f = fopen(path, "r");
+	if (!f)
+		return 0;
+	n = fread(text + 1, 1, sizeof(text) - 3, f);
+	fclose(f);
+	text[0] = '\n';
+	text[n + 1] = 0;
+	snprintf(path, sizeof(path), "\n%s ", line);
+	at = strstr(text, path);
+	if (!at)
+		return 0;
+	end = strchr(at + 1, '\n');
+	if (end)
+		*end = 0;
+	n = strlen(at);
+	at[n] = ' ';	/* so that the last value ends in a space too */
+	at[n + 1] = 0;
+	return strstr(at, what) != NULL;
 }
 
 static void bt(const char *line)	/* gocsdk says */
@@ -552,6 +638,7 @@ static int same(const char *a, const char *b)
 
 /* Power-on. Nothing connects by itself yet; Home is ready behind the car's picture. */
 static const char *start_name = "TESTKIT";	/* the name the start sets gocsdk up with */
+static const char *start_backlight = "mcu 61 3c";	/* 60 %, unless the driver who drove last chose another */
 
 static void start_up(void)
 {
@@ -568,9 +655,10 @@ static void start_up(void)
 	note_screen();
 	/* stock's start frames, then gocsdk set up, 400 ms apart */
 	THEN("mcu 01 00");
-	THEN("mcu 61 3c");
+	THEN(start_backlight);
 	THEN("mcu 02 01");
 	THEN("mcu 04 fc");
+	THEN("mcu 1b 00 01");	/* ours: the MCU leaves the level alone when the car reverses */
 	THEN("bt P1");
 	THEN("screen home");
 	run(3000);
@@ -676,7 +764,7 @@ static void s_no_profile(void)
 {
 	start_up();
 	picture("home-waiting");
-	CHECK(same(model()->chip_text, "") && model()->n == 2);
+	CHECK(same(model()->carplay, "") && model()->n == 2);
 	CHECK(model()->phones[0].state == PHONE_LAST_USED && model()->phones[1].state == PHONE_PAIRED);
 	run(4000);
 	NOT("bt CD");	/* the wait for the car's profile: 8 s from the start */
@@ -711,7 +799,7 @@ static void s_no_profile(void)
 	frames_decode();
 	THEN("screen banner");
 	picture("banner");
-	CHECK(model()->phones[0].state == PHONE_CONNECTED && same(model()->chip_text, "Phone one") && model()->chip == CHIP_UP);
+	CHECK(model()->phones[0].state == PHONE_CONNECTED && same(model()->carplay, "Phone one"));
 	/* a finger on CarPlay goes to CarPlay; one on the banner is ours */
 	tap(640, 300);
 	THEN("cp touch 1");
@@ -727,7 +815,7 @@ static void s_profile(void)
 	drive_with_profile();
 	ui_display_stats(&d);
 	CHECK(d.fades == d0.fades + 1);	/* Full: the cover faded away over CarPlay's picture, once */
-	CHECK(model()->bt == UI_BT_OFF && model()->chip == CHIP_UP);	/* Bluetooth is off while CarPlay runs; the chip has its sign */
+	CHECK(model()->bt == UI_BT_OFF && *model()->carplay);	/* Bluetooth is off while CarPlay runs; the chip has its sign */
 	CHECK(model()->profile_phone == 0 && model()->phones[0].profile == 2 && model()->phones[1].profile == 1);
 	/* the banner goes after 8 s; nothing of ours is left over CarPlay */
 	run(8200);
@@ -756,7 +844,7 @@ static void s_profile_without_phone(void)
 	run(1000);
 	THEN("bt CD");
 	THEN("bt P0");
-	CHECK(same(model()->chip_text, "No phone for profile 3"));
+	CHECK(model()->profile == 3 && same(model()->carplay, ""));	/* the status says the profile; no chip */
 	picture("home-no-phone-for-profile");
 	run(60000);
 	NOT("bt P1");
@@ -773,7 +861,7 @@ static void s_profile_takes_phone(void)
 	state_kept = 0;
 	profile(0x22);
 	run(1000);
-	CHECK(same(model()->chip_text, "No phone for profile 3"));
+	CHECK(model()->profile == 3 && same(model()->carplay, ""));	/* the status says the profile; no chip */
 	cursor = 0;
 	tap(640, 300);
 	tap(TILE_X(1), TILE_Y);	/* "Phone two" */
@@ -789,7 +877,7 @@ static void s_profile_takes_phone(void)
 	cp(4);
 	THEN("put /data/autotop-profiles 11 AA:BB:CC:DD:EE:01\n22 AA:BB:CC:DD:EE:02\naa -");
 	CHECK(model()->phones[1].profile == 3 && model()->phones[0].profile == 2);
-	CHECK(same(model()->chip_text, "Phone two"));
+	CHECK(same(model()->carplay, "Phone two"));
 }
 
 /* A profile that has its phone keeps it. */
@@ -881,7 +969,7 @@ static void s_connect_off(void)
 	THEN("bt P0");
 	run(60000);
 	NOT("bt CCAABBCCDDEE01");
-	CHECK(same(model()->chip_text, ""));
+	CHECK(same(model()->carplay, ""));
 }
 
 /* Guest at ignition: no CarPlay by itself; what the guest chooses runs, with no banner. */
@@ -892,7 +980,7 @@ static void s_guest(void)
 	run(1000);
 	THEN("bt CD");
 	THEN("bt P0");
-	CHECK(same(model()->chip_text, "Guest") && model()->guest);
+	CHECK(model()->guest && !model()->profile && same(model()->carplay, ""));	/* "Guest" is the status's to say */
 	picture("home-guest");
 	run(30000);
 	NOT("bt P1");
@@ -1226,12 +1314,12 @@ static void s_knob(void)
 	CHECK(!st().list->rows[2].disabled);	/* Sound: the launcher's own sounds are in it */
 	knobs("pw");
 	THEN("screen list General");
-	CHECK(st().list->rows[0].disabled && st().list->rows[1].disabled && st().focus == 2);	/* Name, Connect at ignition */
+	CHECK(st().list->rows[0].disabled && !st().list->rows[1].disabled && st().focus == 1);	/* Name needs the state kept */
 	picture("general");
 	knobs("b" "r" "pw");
 	THEN("screen list Display");
 	knobs("p" "r" "p");	/* Brightness: adjust, one step up, keep */
-	THEN("mcu 61 40");	/* 65 % of the MCU's 0-99 */
+	THEN("mcu 61 41");	/* 65 of the MCU's 0-99 */
 	knobs("r" "p");	/* Steering side: Back and the cog move at once */
 	CHECK(!ui_frame_rhd() && !model()->set[SET_STEERING_RIGHT]);
 	knobs("p");
@@ -1308,7 +1396,7 @@ static void s_disconnect(void)
 	THEN("screen home");
 	knobs("rrr" "p");	/* past two phones and "Pair a phone" to the cog */
 	THEN("screen list Settings");
-	knobs("pw" "r" "pw" "pw");	/* General, Paired phones, the connected phone */
+	knobs("pw" "rr" "pw" "pw");	/* General, Paired phones, the connected phone */
 	THEN("screen list Phone one");
 	CHECK(same(st().list->rows[1].label, "Disconnect") && st().focus == 1);
 	CHECK(st().list->rows[2].disabled && st().list->rows[3].disabled);	/* profile, forget: not wired */
@@ -1476,7 +1564,7 @@ static void s_forget(void)
 	paired("1,0,");	/* phone two is gocsdk's first; slot 2 holds a phone dropped earlier */
 	nobody_drives();
 	CHECK(model()->n == 2);	/* the dropped slot is not a phone */
-	forget_from_list("pw" "rr" "pw" "r" "pw", "Phone two");
+	forget_from_list("pw" "rrr" "pw" "r" "pw", "Phone two");
 	CHECK(model()->n == 1 && same(model()->phones[0].name, "Phone one"));	/* gone at once */
 	THEN("bt P1");	/* gocsdk hears nothing while Bluetooth is off */
 	run(5000);
@@ -1511,7 +1599,7 @@ static void s_forget_unclear(void)
 	setenv("BENCH", "1", 1);
 	paired("1,0,");
 	nobody_drives();
-	forget_from_list("pw" "rr" "pw" "r" "pw", "Phone two");
+	forget_from_list("pw" "rrr" "pw" "r" "pw", "Phone two");
 	CHECK(model()->n == 1);
 	run(5000);
 	bt_up("0,1,");	/* by its listing phone two is the second, by its file the first */
@@ -1539,7 +1627,7 @@ static void s_forget_unlisted(void)
 	setenv("BENCH", "1", 1);
 	paired("1,0,");
 	nobody_drives();
-	forget_from_list("pw" "rr" "pw" "r" "pw", "Phone two");
+	forget_from_list("pw" "rrr" "pw" "r" "pw", "Phone two");
 	run(5000);
 	bt("IS1");
 	run(3000);
@@ -1609,7 +1697,7 @@ static void s_forget_order(void)
 	paired("2,0,");
 	nobody_drives();
 	CHECK(model()->n == 2 && same(model()->phones[0].name, "Phone one") && same(model()->phones[1].name, "Phone three"));
-	forget_from_list("pw" "rr" "pw" "pw", "Phone one");
+	forget_from_list("pw" "rrr" "pw" "pw", "Phone one");
 	CHECK(model()->n == 1 && same(model()->phones[0].name, "Phone three"));
 	run(5000);
 	bt_up("2,0,");
@@ -1656,7 +1744,7 @@ static void s_update(void)
 	CHECK(model()->can_update);
 	knobs("rrr" "p" "rrr" "pw" "pw");
 	CHECK(same(screen(), "list System info"));
-	knobs("rrr" "pw");	/* "Software update": its instruction page */
+	knobs("rrrrr" "pw");	/* "Software update": its instruction page */
 	NOT("update start");	/* nothing listens before "Start" */
 	knobs("r" "p");
 	THEN("update start");
@@ -1760,6 +1848,7 @@ static void s_carplay_gone(void)
 	carplay_alive = 0;
 	run(3500);
 	THEN("au releaseAudioSource 4");
+	THEN("fault CarPlay session ended unasked");	/* kept for after the ignition is off */
 	CHECK(same(screen(), "home"));
 }
 
@@ -1779,21 +1868,25 @@ static void s_sounds(void)
 	knobs("b");
 	THEN("sound back");
 	CHECK(same(screen(), "home"));
-	knobs("p" "rr" "pw");	/* Settings, Sound */
+	knobs("p" "rr" "pw" "rrrrrr");	/* Settings, Sound, down to the launcher's own */
 	THEN("screen list Sound");
 	CHECK(same(st().list->rows[st().focus].label, "Launcher sounds") && same(st().list->rows[st().focus].value, "Actions"));
 	knobs("p");	/* the next level: All */
 	CHECK(model()->set[SET_SOUNDS] == 2);
-	THEN("put /data/autotop-settings sounds 2\neffects 1");	/* Full is the default */
+	THEN("put /data/autotop-settings offer 1");
+	CHECK(kept("p0", " sounds 2 ") && kept("p0", " effects 1 "));	/* Full is the default */
 	knobs("r");
 	THEN("sound tick");	/* All: detents tick */
+	knobs("prrp");	/* their volume: two steps up */
+	THEN("sound level 7");
+	CHECK(kept("p0", " sound-volume 7 "));
 	run(3500);
 	THEN("state save");	/* the level is kept */
 	knobs("l" "p");	/* on to Off */
 	CHECK(model()->set[SET_SOUNDS] == 0);
 	knobs("b");
 	NOT("sound back");
-	knobs("pw" "p");	/* Sound again, and on to Actions */
+	knobs("pw" "rrrrrr" "p");	/* Sound again, and on to Actions */
 	CHECK(model()->set[SET_SOUNDS] == 1);
 	knobs("b" "b");
 	CHECK(same(screen(), "home"));
@@ -1892,6 +1985,304 @@ static void s_wrong_phone(void)
 	CHECK(model()->phones[1].state == PHONE_UNREACHABLE);
 }
 
+/* ---- the sound: volumes, reversing, the equaliser, and whose settings ---- */
+
+#define WHEEL(code) mcu(0xD0, 5, 0x4B, 0x81, 0x00, code, 0x00)
+#define PARKING(on) mcu(0x8B, 1, on)
+
+/* The first start of this software: the MCU says what it has, and that is
+ * what the settings begin with; nothing is changed in the MCU. */
+static void s_first_start(void)
+{
+	mcu_answers = 1;
+	start_up();
+	cursor = 0;
+	THEN("mcu 1b 00 01");
+	THEN("mcu 06 00");
+	THEN("mcu 06 01");
+	THEN("mcu 0b 01 06");
+	THEN("mcu 07 00 1c");	/* its own 28, said back to it */
+	CHECK(model()->set[SET_VOLUME_MEDIA] == 28 && model()->set[SET_VOLUME_NAVIGATION] == 28);
+	CHECK(model()->set[SET_VOLUME_CALL] == 26 && model()->set[SET_VOLUME_REVERSING] == 19);
+	CHECK(model()->set[SET_BASS] == 6 && model()->set[SET_MID] == 0 && model()->set[SET_TREBLE] == 9);
+	CHECK(model()->set[SET_EQ_PRESET] == UI_EQ_CUSTOM && model()->eq_custom[0] == 6 && model()->eq_custom[2] == 9);
+	CHECK(kept("seen", "1") && kept("p0", " media 28 ") && kept("p0", " bass 6 ") && kept("p0", " custom 6 0 9 "));
+	cursor = 0;
+	NOT("mcu 0b 00 00 12");	/* the tone is the MCU's already: no write of its flash */
+	NOT("mcu 0b 00 02 15");
+	run(5000);
+	NOT("mcu 07 00 1e");
+}
+
+/* An MCU that says nothing: the settings as they stand, and the tone is not
+ * touched, since what the MCU has is not known. */
+static void s_silent_mcu(void)
+{
+	start_up();
+	cursor = 0;
+	THEN("mcu 0b 01 06");
+	THEN("mcu 07 00 1e");	/* 30, two seconds on */
+	NOT("mcu 0b 00 00 0c");
+	CHECK(!kept("seen", "1"));
+}
+
+/* Each driver's settings: those of whoever drove last at the start, the
+ * profile's own when the car names it, and a profile's first drive starts
+ * from nobody's. */
+static void s_drivers_settings(void)
+{
+	put("/data/autotop-settings",
+	    "offer 0\nlast 2\nseen 1\n"
+	    "p0 ignition 1 brightness 60 effects 1 sounds 1 sound-volume 5 media 25 call 30 navigation 30 reversing 0 "
+	    "reversing-volume 21 preset 0 bass 0 mid 0 treble 0 custom 0 0 0\n"
+	    "p2 ignition 1 brightness 80 effects 0 sounds 2 sound-volume 8 media 35 call 30 navigation 30 reversing 1 "
+	    "reversing-volume 21 preset 3 bass -5 mid 1 treble -5 custom 2 2 2\n");
+	mcu_answers = 1;
+	start_backlight = "mcu 61 50";	/* profile 2 drove last: 80 % */
+	start_up();
+	cursor = 0;
+	THEN("sound level 8");
+	THEN("mcu 07 00 23");	/* 35 */
+	THEN("mcu 0b 01 06");	/* the tone: asked first, then only what differs */
+	THEN("mcu 0b 00 00 07");
+	THEN("mcu 0b 00 01 0d");
+	THEN("mcu 0b 00 02 07");
+	CHECK(model()->set[SET_EFFECTS] == 0 && model()->set[SET_SOUNDS] == 2 && model()->set[SET_REVERSING] == UI_REV_PAUSE);
+	CHECK(model()->set[SET_OFFER_OTHER_PHONE] == 0);	/* the unit's own, kept beside them */
+	cursor = n_did;
+	profile(0x11);	/* the car names profile 2: nothing changes, nothing is sent again */
+	run(200);
+	NOT("mcu 61 50");
+	NOT("mcu 07 00 23");
+	NOT("mcu 0b 00 00 07");
+	profile(0x00);	/* profile 1, for the first time: as nobody's */
+	run(200);
+	THEN("mcu 61 3c");
+	THEN("sound level 5");
+	THEN("mcu 07 00 19");
+	THEN("mcu 0b 00 00 0c");
+	THEN("mcu 0b 00 01 0c");
+	THEN("mcu 0b 00 02 0c");
+	CHECK(model()->set[SET_EFFECTS] == 1 && model()->set[SET_REVERSING] == UI_REV_LOWER && model()->profile == 1);
+	CHECK(kept("last", "1") && kept("p1", " media 25 ") && kept("p2", " media 35 "));
+	profile(0x11);	/* and profile 2 again: its own */
+	run(200);
+	THEN("mcu 61 50");
+	THEN("mcu 07 00 23");
+	THEN("mcu 0b 00 00 07");
+	CHECK(model()->set[SET_EFFECTS] == 0 && kept("last", "2"));
+}
+
+/* A guest starts from nobody's, and what a guest changes is not kept. */
+static void s_guest_settings(void)
+{
+	put("/data/autotop-settings",
+	    "offer 1\nlast 2\nseen 1\n"
+	    "p0 brightness 60 media 25\n"
+	    "p2 brightness 80 media 35\n");
+	mcu_answers = 1;
+	start_backlight = "mcu 61 50";
+	start_up();
+	profile(0xaa);
+	run(200);
+	THEN("mcu 61 3c");
+	THEN("mcu 07 00 19");
+	tap(640, 300);
+	knobs("rrr" "p" "rr" "pw");	/* Settings, Sound */
+	CHECK(same(screen(), "list Sound"));
+	cursor = n_did;
+	knobs("prrp");
+	THEN("mcu 07 00 1a");
+	THEN("mcu 07 00 1b");
+	NOT("put /data/autotop-settings offer 1");
+	CHECK(model()->set[SET_VOLUME_MEDIA] == 27 && kept("p0", " media 25 "));
+	profile(0xaa + 0);	/* nothing new */
+	profile(0x11);	/* the owner again: his own, untouched */
+	run(200);
+	CHECK(model()->set[SET_VOLUME_MEDIA] == 35);
+}
+
+/* Reversing, "Lower" (as stock): the reversing level while the car shows
+ * its camera, the music's afterwards. A call keeps its own level. */
+static void s_reversing_lower(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 call 34 navigation 26 reversing 0 reversing-volume 21\n");
+	drive_with_profile();
+	cursor = 0;
+	THEN("mcu 07 00 1e");
+	cursor = n_did;
+	PARKING(1);
+	THEN("mcu 07 00 15");
+	NOT("cp requestKeyValue 6");
+	PARKING(1);	/* said again: nothing more */
+	PARKING(0);
+	THEN("mcu 07 00 1e");
+	NOT("mcu 07 00 15");
+	/* a call: its level, also while reversing; a spoken direction: its own */
+	cp(12);
+	THEN("mcu 07 00 22");
+	PARKING(1);
+	NOT("mcu 07 00 15");
+	PARKING(0);
+	cp(13);
+	THEN("mcu 07 00 1e");
+	cp(35);
+	THEN("mcu 07 00 1a");
+	cp(36);
+	THEN("mcu 07 00 1e");
+	cp(37);	/* a call's sound without the call's own status */
+	THEN("mcu 07 00 22");
+	cp(38);
+	THEN("mcu 07 00 1e");
+	/* the session ends in a call: the music's level again */
+	cp(12);
+	THEN("mcu 07 00 22");
+	cp(5);
+	THEN("mcu 07 00 1e");
+}
+
+/* Reversing, "Pause": the music is paused and, if it was playing, started
+ * again; the level stays. */
+static void s_reversing_pause(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 reversing 1 reversing-volume 21\n");
+	drive_with_profile();
+	cursor = n_did;
+	cp(39);	/* music plays */
+	PARKING(1);
+	THEN("cp requestKeyValue 6");
+	NOT("mcu 07 00 15");
+	cp(40);	/* it stopped, as asked */
+	PARKING(0);
+	THEN("cp requestKeyValue 5");
+	run(1000);
+	/* nothing was playing: paused all the same, and nothing is started */
+	PARKING(1);
+	THEN("cp requestKeyValue 6");
+	PARKING(0);
+	NOT("cp requestKeyValue 5");
+	/* the driver starts it by hand while reversing: it is not started twice */
+	cp(39);
+	PARKING(1);
+	THEN("cp requestKeyValue 6");
+	cp(40);
+	cp(39);
+	PARKING(0);
+	NOT("cp requestKeyValue 5");
+	/* not during a call */
+	cp(12);
+	cursor = n_did;
+	PARKING(1);
+	NOT("cp requestKeyValue 6");
+}
+
+/* Reversing, "No change", and without a session: nothing is sent. */
+static void s_reversing_keep(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 reversing 2 reversing-volume 21\n");
+	drive_with_profile();
+	cursor = n_did;
+	PARKING(1);
+	PARKING(0);
+	NOT("mcu 07 00 15");
+	NOT("mcu 07 00 1e");
+	NOT("cp requestKeyValue 6");
+}
+
+/* The steering wheel's up and down: the next and the previous track, while
+ * a session runs. */
+static void s_track_keys(void)
+{
+	start_up();
+	WHEEL(0x15);
+	NOT("cp requestKeyValue 7");
+	profile(0x11);
+	run(1500);
+	run(1500);
+	phone_answers("Phone one", "AA:BB:CC:DD:EE:01");
+	session_comes_up();
+	cursor = n_did;
+	WHEEL(0x15);
+	THEN("cp requestKeyValue 7");
+	WHEEL(0x16);
+	THEN("cp requestKeyValue 8");
+	cp(63);	/* the car's picture, the session behind it: still the phone's keys */
+	WHEEL(0x15);
+	THEN("cp requestKeyValue 7");
+}
+
+/* The equaliser: a preset from its list, a band by hand. The MCU writes its
+ * flash for every band it is sent, so a change goes once the hand has
+ * rested, and only the bands that differ. */
+static void s_equaliser(void)
+{
+	mcu_answers = 1;	/* its own tone is 18 12 21: taken as the driver's own */
+	nobody_drives();
+	knobs("rrr" "p" "rr" "pw" "rrrrr" "pw");
+	CHECK(same(screen(), "list Equaliser") && same(st().list->rows[0].value, "Custom"));
+	cursor = n_did;
+	knobs("pw" "lll" "p");	/* its list: from "Custom" up to "Popular" */
+	CHECK(model()->set[SET_EQ_PRESET] == 1 && model()->set[SET_TREBLE] == -5 && model()->set[SET_BASS] == 0);
+	run(400);
+	NOT("mcu 0b 00 00 0c");	/* not yet */
+	run(500);
+	THEN("mcu 0b 00 00 0c");
+	THEN("mcu 0b 00 02 07");
+	cursor = 0;
+	NOT("mcu 0b 00 01 0c");	/* the middle was there already */
+	CHECK(kept("p0", " preset 1 ") && kept("p0", " treble -5 ") && kept("p0", " custom 6 0 9 "));
+	/* three detents on the bass: one write, when the hand has rested */
+	cursor = n_did;
+	knobs("r" "p" "rrr");
+	run(300);
+	NOT("mcu 0b 00 00 0d");
+	NOT("mcu 0b 00 00 0e");
+	NOT("mcu 0b 00 00 0f");
+	run(600);
+	THEN("mcu 0b 00 00 0f");
+	cursor = 0;
+	NOT("mcu 0b 00 00 0d");
+	NOT("mcu 0b 00 00 0e");
+	CHECK(model()->set[SET_EQ_PRESET] == UI_EQ_CUSTOM && kept("p0", " custom 3 0 -5 "));
+	/* "Custom" again after a named one: the driver's own comes back */
+	knobs("p" "l" "pw" "llll" "p");
+	run(1000);
+	THEN("mcu 0b 00 00 0c");
+	THEN("mcu 0b 00 02 0c");
+	knobs("pw" "rrrr" "p");
+	run(1000);
+	THEN("mcu 0b 00 00 0f");
+	THEN("mcu 0b 00 02 07");
+}
+
+/* Brightness and "Connect at ignition" are the driver's and are kept. */
+static void s_kept_settings(void)
+{
+	nobody_drives();
+	knobs("rrr" "p" "pw" "p");	/* Settings, General, "Connect at ignition": Off */
+	CHECK(model()->set[SET_CONNECT_AT_IGNITION] == 0 && kept("p0", " ignition 0 "));
+	knobs("r" "p");	/* "Offer other phone in CarPlay": Off, the unit's */
+	CHECK(kept("offer", "0"));
+	knobs("b" "r" "pw");	/* Display */
+	CHECK(same(screen(), "list Display"));
+	cursor = n_did;
+	knobs("prrp");
+	THEN("mcu 61 41");
+	THEN("mcu 61 46");
+	CHECK(kept("p0", " brightness 70 "));
+	run(3500);
+	THEN("state save");
+}
+
+/* What versions up to 10 kept is still read. */
+static void s_settings_from_before(void)
+{
+	put("/data/autotop-settings", "sounds 0\neffects 0\n");
+	nobody_drives();
+	CHECK(model()->set[SET_SOUNDS] == 0 && model()->set[SET_EFFECTS] == 0 && model()->set[SET_VOLUME_MEDIA] == 30);
+}
+
+
 static const struct {
 	const char *name;
 	void (*run)(void);
@@ -1943,6 +2334,17 @@ static const struct {
 	{ "stored-name", s_stored_name, "11:1 00:2 aa:0", NULL },
 	{ "same-name", s_same_name, "11:1 00:2 aa:0", NULL },
 	{ "wrong-phone", s_wrong_phone, "11:1 00:2 aa:0", NULL },
+	{ "first-start", s_first_start, "11:1 00:2 aa:0", NULL },
+	{ "silent-mcu", s_silent_mcu, "11:1 00:2 aa:0", NULL },
+	{ "drivers-settings", s_drivers_settings, "11:1 00:2 aa:0", NULL },
+	{ "guest-settings", s_guest_settings, "11:1 00:2 aa:0", NULL },
+	{ "reversing-lower", s_reversing_lower, "11:1 00:2 aa:0", NULL },
+	{ "reversing-pause", s_reversing_pause, "11:1 00:2 aa:0", NULL },
+	{ "reversing-keep", s_reversing_keep, "11:1 00:2 aa:0", NULL },
+	{ "track-keys", s_track_keys, "11:1 00:2 aa:0", NULL },
+	{ "equaliser", s_equaliser, "11:1 00:2 aa:0", NULL },
+	{ "kept-settings", s_kept_settings, "11:1 00:2 aa:0", NULL },
+	{ "settings-from-before", s_settings_from_before, "11:1 00:2 aa:0", NULL },
 };
 #define SCENARIOS (sizeof(scenarios) / sizeof(scenarios[0]))
 

@@ -3,6 +3,7 @@
  * band, the Settings cog on Home, and the content area under and behind
  * them (design/screens.md, design/components/StatusBar).
  */
+#include <stdio.h>
 #include "screens.h"
 #include "icons.h"
 
@@ -10,7 +11,8 @@
 
 static lv_obj_t *root, *cover, *content;
 static enum ui_layer layer = LAYER_CLEAR;
-static lv_obj_t *bar_status, *bar_clock, *bar_bt, *bar_cog, *bar_cog_icon;
+static lv_obj_t *bar_status, *bar_profile, *bar_profile_text, *bar_clock, *bar_bt, *bar_cog, *bar_cog_icon;
+static int status_w = UI_BAR_STATUS;
 static int rhd;
 static void (*tap_cog)(void);
 
@@ -44,9 +46,19 @@ void ui_frame_init(void)
 	lv_obj_set_flex_flow(bar_status, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(bar_status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(bar_status, T_SPACE_2, 0);
-	/* Bluetooth and the clock. Bluetooth has no mark while it is off, as
-	 * on a phone; a Wi-Fi mark stood here until 2026-11-23 (a running
-	 * CarPlay session is now Home's chip: the CarPlay sign and the phone). */
+	/* The driver profile, Bluetooth and the clock. The profile is a
+	 * person and its number, or "Guest", and stands a little apart from
+	 * the marks; it has no mark while the car has not said which. */
+	bar_profile = ui_box(bar_status, LV_SIZE_CONTENT, T_BAND);
+	lv_obj_set_flex_flow(bar_profile, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(bar_profile, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(bar_profile, T_SPACE_1, 0);
+	lv_obj_set_style_margin_right(bar_profile, T_SPACE_2, 0);
+	ui_icon(bar_profile, &icon_user_28, T_INK);
+	bar_profile_text = ui_text(bar_profile, TY_NAME_28, T_INK, "");
+	/* Bluetooth has no mark while it is off, as on a phone; a Wi-Fi mark
+	 * stood here until 2026-11-23 (a running CarPlay session is Home's
+	 * chip: the CarPlay sign and the phone). */
 	bar_bt = ui_icon(bar_status, &icon_bluetooth_28, T_INK);
 	bar_clock = ui_text(bar_status, TY_NAME_28, T_INK, "");
 	lv_obj_set_width(bar_clock, CLOCK_W);	/* fixed: the marks do not move with the minute */
@@ -67,6 +79,18 @@ void ui_frame_rail(const struct ui_rail *r)
 {
 	rhd = r->rhd;
 	lv_label_set_text(bar_clock, r->clock);
+	status_w = UI_BAR_STATUS + (r->profile == UI_PROFILE_GUEST ? UI_BAR_GUEST : r->profile ? UI_BAR_PROFILE : 0);
+	lv_obj_set_width(bar_status, status_w);
+	lv_obj_set_x(bar_status, T_SCREEN_W - T_SPACE_5 - status_w);
+	if (r->profile) {
+		char number[8];
+
+		snprintf(number, sizeof(number), "%d", r->profile);
+		lv_label_set_text(bar_profile_text, r->profile == UI_PROFILE_GUEST ? "Guest" : number);
+		lv_obj_remove_flag(bar_profile, LV_OBJ_FLAG_HIDDEN);
+	} else {
+		lv_obj_add_flag(bar_profile, LV_OBJ_FLAG_HIDDEN);
+	}
 	lv_image_set_src(bar_bt, r->bt == UI_BT_LINKED ? &icon_bluetooth_connected_28 : &icon_bluetooth_28);
 	if (r->bt == UI_BT_OFF)
 		lv_obj_add_flag(bar_bt, LV_OBJ_FLAG_HIDDEN);
@@ -101,7 +125,7 @@ int ui_frame_head_x(void)
 
 int ui_frame_head_end(void)
 {
-	return T_SCREEN_W - T_SPACE_5 - UI_BAR_STATUS - T_SPACE_4;
+	return T_SCREEN_W - T_SPACE_5 - status_w - T_SPACE_4;
 }
 
 void ui_frame_on_tap(void (*cog)(void))
@@ -169,7 +193,7 @@ lv_obj_t *ui_header(lv_obj_t *parent, const char *title)
 	return h;
 }
 
-void ui_header_chip(lv_obj_t *header, enum ui_chip kind, const char *text)
+void ui_header_carplay(lv_obj_t *header, const char *phone)
 {
 	/* A status chip pairs a shape with a word, so it reads without colour. */
 	lv_obj_t *c = ui_box(header, LV_SIZE_CONTENT, 40);
@@ -182,16 +206,8 @@ void ui_header_chip(lv_obj_t *header, enum ui_chip kind, const char *text)
 	lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_align(c, LV_ALIGN_RIGHT_MID, ui_frame_head_end() - T_SCREEN_W, 0);
 
-	if (kind == CHIP_UP) {	/* a CarPlay session runs: its sign, and whose it is */
-		ui_icon(c, &icon_carplay_24, T_INK);	/* as the Bluetooth mark: ink, no status colour */
-	} else {
-		lv_obj_t *dot = ui_box(c, 12, 12);
-
-		lv_obj_set_style_radius(dot, 6, 0);
-		lv_obj_set_style_border_width(dot, 2, 0);
-		lv_obj_set_style_border_color(dot, lv_color_hex(T_OUTLINE), 0);
-	}
-	ui_text(c, TY_LABEL_20, T_INK, text);
+	ui_icon(c, &icon_carplay_24, T_INK);	/* as the Bluetooth mark: ink, no status colour */
+	ui_text(c, TY_LABEL_20, T_INK, phone);
 }
 
 static void cog_thick(void *cog, int32_t v)
