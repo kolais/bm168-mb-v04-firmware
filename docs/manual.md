@@ -24,7 +24,8 @@ amber ring, push to choose, Back to go up) and by touch.
 
 Inside CarPlay the knob is CarPlay's: turn moves its selection, push
 chooses, and Back is CarPlay's own Back. MENU stays the car's. The steering
-wheel's up and down are the next and the previous track.
+wheel's up and down are the next and the previous track; which way up goes
+is a setting (General, **Steering wheel up**).
 
 ## Home
 
@@ -122,8 +123,9 @@ by pushing it and turning. Every list ends in **Back**.
 
 Some settings are the unit's and the same for everybody: Name, Steering
 side, Offer other phone in CarPlay, Developer access, and the phones. The
-others are the driver's: Connect at ignition, Brightness, Visual effects and
-everything in Sound are kept once for each of the car's driver profiles, and
+others are the driver's: Connect at ignition, Steering wheel up, Brightness,
+Visual effects and everything in Sound are kept once for each of the car's
+driver profiles, and
 the profile shown at the top right says whose are on the screen. They change
 with the driver. A profile's first drive starts from the settings used when
 the car names no profile; a guest starts from those every time, and what a
@@ -137,6 +139,8 @@ is never known and there is one set. All settings are kept across power-off.
 - **Name**: the name the unit shows to phones, over Bluetooth and Wi-Fi.
 - **Connect at ignition**, **Offer other phone in CarPlay**: see above.
 - **Paired phones**: the list of phones; each opens its own list.
+- **Steering wheel up**: Next track or Previous track, in CarPlay; down is
+  the other.
 
 ![Paired phones](manual/phones.png)
 ![One phone](manual/phone.png)

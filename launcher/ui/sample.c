@@ -64,6 +64,7 @@ void sample_reset(enum sample_set which)
 	sample.name = "BMW 28114";
 	sample.set[SET_CONNECT_AT_IGNITION] = 1;
 	sample.set[SET_OFFER_OTHER_PHONE] = 1;
+	sample.set[SET_WHEEL_UP_NEXT] = 1;
 	sample.set[SET_BRIGHTNESS] = 70;
 	sample.set[SET_VOLUME_MEDIA] = 30;
 	sample.set[SET_VOLUME_CALL] = 30;

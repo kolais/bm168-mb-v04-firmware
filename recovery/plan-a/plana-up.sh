@@ -15,7 +15,7 @@
 # LAUNCHER=autotop runs the new Launcher (launcherd) instead of stock's GUI.
 # AP_SSID / AP_PSK replace stock's access point name and passphrase.
 set -u
-B=/bin/busybox
+B=${B:-/bin/busybox}
 R=/mnt/stock
 A=$R/opt/autotop
 SQF=${SQF:-STOCK6.SQF}
@@ -154,6 +154,30 @@ base() {
     say "base ready"
 }
 
+# The access point's name is the one the driver gave the unit, where there is
+# one (launcherd keeps it in /data/autotop-name, which comes back with the
+# saved state), from the access point's first second. Until version 14
+# hostapd started under the configuration's name and launcherd put the
+# unit's own in two or three seconds later: one access point under two names
+# in a row at every start, and a computer that knew the old name tried it.
+# The line is written as data, whatever the name holds; a name hostapd would
+# not take (over 32 bytes) leaves the file alone, as launcherd does.
+#   ap_name CONF NAME_FILE
+ap_name() {
+    [ -s "$2" ] && [ -f "$1" ] || return 0
+    name=
+    IFS= read -r name < "$2" || :
+    name=${name%"$(printf '\r')"}
+    len=$(($(printf '%s' "$name" | $B wc -c)))
+    [ "$len" -ge 1 ] && [ "$len" -le 32 ] || { say "access point name: the unit's own is not usable ($len bytes)"; return 0; }
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            ssid=*) printf 'ssid=%s\n' "$name" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$1" > "$1.new" && $B mv "$1.new" "$1" && say "access point name: the unit's own"
+}
+
 run() {
     mounted $R/dev || die "run 'base' first"
     $B ps | $B grep -q "[m]cuproxy" || {
@@ -170,6 +194,7 @@ run() {
         # Launcher's GUI did, without it: D-Bus, gocsdk, the access point and
         # DHCP (stock /etc/hostapd.sh), the stock audio service; then
         # launcherd outside the chroot. carplay starts on its first D-Bus call.
+        ap_name $R/etc/hostapd/hostapd.conf $R/data/autotop-name
         $B chroot $R /bin/sh -c '
             grep "^export" /etc/profile > /tmp/profile-env
             . /tmp/profile-env
@@ -219,5 +244,6 @@ run() {
 case "${1:-}" in
     base) base ;;
     run) run ;;
+    ap-name) ap_name "$2" "$3" ;;   # for the tests (test-system.sh)
     *) echo "usage: plana-up.sh base|run"; exit 2 ;;
 esac

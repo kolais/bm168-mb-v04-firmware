@@ -425,7 +425,15 @@ void io_ap_name(const char *name)
  * CarPlay's audio and with stock's own. It reads whole chunks (one period of
  * the mixer, 1024 frames, or a few), so a sound is sent with silence up to
  * SOUND_BLOCK frames behind it; a sound that would not fit into the pipe now
- * is dropped, as a late sound is worse than none. */
+ * is dropped, as a late sound is worse than none.
+ *
+ * "-R 1": play from the first frame. Left to itself aplay starts the device
+ * only when its buffer is full, and the mixer's is 16384 frames, four of
+ * our blocks: nothing was heard until four ticks or two longer sounds had
+ * been sent, and then all of them at once (owner, in the car, 2026-11-25
+ * and 2026-12-01: "stacks up 4 or 5 actions before playing all stacked
+ * sounds at once"; aplay -v shows start_threshold = buffer_size without the
+ * option and 1 with it). */
 #define SOUND_BLOCK 4096
 
 static int sound_fd = -1;
@@ -448,8 +456,8 @@ static void sound_open(void)
 		dup2(null, 2);
 		for (int fd = 3; fd < 64; fd++)
 			close(fd);
-		execl("/bin/busybox", "busybox", "chroot", ROOT, "/usr/bin/aplay", "-q", "-D", "plug:dmix", "-t", "raw",
-		      "-f", "S16_LE", "-c", "1", "-r", rate, "-", (char *)NULL);
+		execl("/bin/busybox", "busybox", "chroot", ROOT, "/usr/bin/aplay", "-q", "-R", "1", "-D", "plug:dmix",
+		      "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", rate, "-", (char *)NULL);
 		_exit(127);
 	}
 	close(p[0]);
@@ -594,13 +602,24 @@ static void fault_now(void)
 {
 	int rc = system("/opt/autotop/bin/fault-save \"$FAULT_WHAT\" > /tmp/fault-save.log 2>&1");
 
-	say("fault record %s (exit %d)", rc == 0 ? "kept" : "NOT kept", WIFEXITED(rc) ? WEXITSTATUS(rc) : -1);
+	say("%s record %s (exit %d)", getenv("FAULT_KIND"), rc == 0 ? "kept" : "NOT kept", WIFEXITED(rc) ? WEXITSTATUS(rc) : -1);
+}
+
+static void fault_keep(const char *kind, const char *what)
+{
+	setenv("FAULT_KIND", kind, 1);	/* which records it joins (fault-save) */
+	setenv("FAULT_WHAT", what, 1);	/* words of our own; the shell does not read them as its own */
+	detached(fault_now);
 }
 
 void io_fault(const char *what)
 {
-	setenv("FAULT_WHAT", what, 1);	/* words of our own; the shell does not read them as its own */
-	detached(fault_now);
+	fault_keep("fault", what);
+}
+
+void io_connect_failed(const char *what)
+{
+	fault_keep("connect", what);
 }
 
 /* What runs (recovery/plan-a/app-slot keeps the app's version in RAM: "a 11"

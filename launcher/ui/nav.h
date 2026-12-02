@@ -18,6 +18,7 @@
 enum ui_setting {
 	SET_CONNECT_AT_IGNITION,	/* 0 off, 1 on */
 	SET_OFFER_OTHER_PHONE,		/* the switch banner over CarPlay: 0 off, 1 on */
+	SET_WHEEL_UP_NEXT,		/* the steering wheel's up: 0 the previous track, 1 the next */
 	SET_BRIGHTNESS,			/* 10-100 % */
 	SET_STEERING_RIGHT,		/* 0 left, 1 right: the end of the top band Back and the cog are at */
 	SET_EFFECTS,			/* 0 Lite, 1 Full */

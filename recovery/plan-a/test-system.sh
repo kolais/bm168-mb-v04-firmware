@@ -142,6 +142,43 @@ ok '[ "$(ls $F/state/autotop/faults | wc -l)" -eq 5 ]' 'the newest five are kept
 ok '[ -f $F/state/autotop/faults/fault-0008.txt ] && [ ! -f $F/state/autotop/faults/fault-0003.txt ] && [ -f $F/state/autotop/faults/fault-0004.txt ]' 'numbered on, the oldest gone'
 ok 'grep -q "^fault: fault number 6$" $F/state/autotop/faults/fault-0008.txt' 'the newest is the last'
 ok '[ -z "$(ls $F/state/autotop/faults | grep -v "^fault-[0-9][0-9][0-9][0-9].txt$")" ]' 'nothing half-written left beside'
+# a phone given up on: records of their own
+mkdir -p $F/stock/tmp
+printf 'udhcpd: started, v1.25.0\nsome other line\nudhcpd: sending ACK to 192.168.43.20\n' > $F/stock/tmp/hostapd.log
+cs() { FAULT_SAVE_NOW=$now FAULT_KIND=connect R=$F/stock FAULT_SAVE_TEST=1 STATE=$F/state T=$F/tmp $SH $P/fault-save "$@" > $T/out 2>&1; rc=$?; }
+now=
+cs phone not found by Bluetooth
+want 'kept as connect-0001.txt' 'a given-up phone has records of its own, and the minute of the faults is not theirs'; wantrc 0 'a first connect record'
+ok 'head -n 1 $F/state/autotop/faults/connect-0001.txt | grep -q "^connect: phone not found by Bluetooth$"' 'it says what happened'
+ok 'grep -q "line 40 of the launcher" $F/state/autotop/faults/connect-0001.txt && ! grep -q "line 39 of the launcher" $F/state/autotop/faults/connect-0001.txt' 'with more of the log: the whole attempt'
+ok 'grep -q "sending ACK to 192.168.43.20" $F/state/autotop/faults/connect-0001.txt && ! grep -q "some other line" $F/state/autotop/faults/connect-0001.txt' 'and the addresses given out, nothing else of that log'
+cs again
+want 'less than a minute ago' 'a second within the minute is not kept'; wantrc 1 'a second connect record within the minute'
+now=1; k=0; while [ $k -lt 10 ]; do cs "number $k"; k=$((k + 1)); done
+ok '[ "$(ls $F/state/autotop/faults | grep -c "^connect-")" -eq 8 ] && [ "$(ls $F/state/autotop/faults | grep -c "^fault-")" -eq 5 ]' 'the newest eight, and the faults are all still there'
+ok '[ -f $F/state/autotop/faults/connect-0011.txt ] && [ ! -f $F/state/autotop/faults/connect-0003.txt ] && [ -f $F/state/autotop/faults/connect-0004.txt ]' 'numbered on, the oldest gone'
+
+# ---- the access point's name before hostapd starts (plana-up.sh) ----
+A=$T/ap; mkdir -p $A
+conf() { printf 'interface=wlan0\nssid=OLD NAME\nwpa_passphrase=keep&this/one\nchannel=36' > $A/conf; }
+an() { B="qemu-arm -L $R $R/bin/busybox" $SH $P/plana-up.sh ap-name $A/conf $A/name > $T/out 2>&1; rc=$?; }
+conf; printf 'My Car & 1/2 \\ "x"\r\n' > $A/name; an
+want "access point name: the unit's own" 'the stored name goes into the file'; wantrc 0 'the stored name'
+ok 'grep -qxF "ssid=My Car & 1/2 \\ \"x\"" $A/conf' 'as data: what a shell or sed would read as its own stays as typed, the line end goes'
+ok 'grep -qxF "wpa_passphrase=keep&this/one" $A/conf && grep -qxF "interface=wlan0" $A/conf && grep -qxF "channel=36" $A/conf && [ "$(wc -l < $A/conf)" -eq 4 ]' 'every other line as it was, the last one too'
+conf; printf 'No line end' > $A/name; an
+ok 'grep -qxF "ssid=No line end" $A/conf' 'a name file without a line end'
+conf; printf '123456789012345678901234567890123\n' > $A/name; an
+want 'not usable (33 bytes)' 'a name hostapd would refuse is not written'
+ok 'grep -qxF "ssid=OLD NAME" $A/conf && [ ! -e $A/conf.new ]' 'the file is left alone'
+conf; printf '12345678901234567890123456789012\n' > $A/name; an
+ok 'grep -qxF "ssid=12345678901234567890123456789012" $A/conf' '32 bytes is the longest'
+conf; printf '\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\n' > $A/name; an
+want 'not usable (34 bytes)' 'counted in bytes, not letters (17 accented letters)'
+conf; : > $A/name; an
+ok 'grep -qxF "ssid=OLD NAME" $A/conf' 'an empty name file: the name of the configuration stays'; wantrc 0 'an empty name file'
+conf; rm -f $A/name; an
+ok 'grep -qxF "ssid=OLD NAME" $A/conf' 'no name file: the same'; wantrc 0 'no name file'
 
 kill $(cat $T/dropbear.pid 2> /dev/null) 2> /dev/null
 rm -rf $T

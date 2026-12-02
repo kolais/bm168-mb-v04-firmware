@@ -177,6 +177,11 @@ static void lists(void)
 	CHECK(sample.set[SET_CONNECT_AT_IGNITION] == 1 && sounded(SND_ON) == 1);
 	keys("rp");
 	CHECK(sample.set[SET_OFFER_OTHER_PHONE] == 0);
+	keys("rr" "p");	/* past "Paired phones": which way the steering wheel's up goes */
+	CHECK(same(row(4)->label, "Steering wheel up") && same(row(4)->value, "Previous track"));
+	CHECK(sample.set[SET_WHEEL_UP_NEXT] == 0 && last(UI_EV_SETTING).arg == SET_WHEEL_UP_NEXT);
+	keys("p");
+	CHECK(sample.set[SET_WHEEL_UP_NEXT] == 1 && same(row(4)->value, "Next track"));
 
 	keys("b");
 	CHECK(st().page == PAGE_SETTINGS);

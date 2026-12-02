@@ -46,10 +46,19 @@ From the Mac:
     tools/unit-ssh --get /tmp/launcherd.log .
     tools/unit-ssh --put dist/x /tmp/x
 
+The unit's Wi-Fi is on 5 GHz and reaches a few metres beyond the car at
+best: from indoors the link drops by itself.
+
 The unit's access point hands out itself as router and name server (that
 keeps a phone on it during an update). A Mac whose only network is that
 Wi-Fi has no internet while it is joined; it needs a second connection
-(Ethernet, or a phone on USB) ordered above Wi-Fi.
+(Ethernet, or a phone on USB) ordered above Wi-Fi. That phone must not be
+the one in CarPlay: an iPhone that shares its internet as a Personal
+Hotspot, over USB too, leaves the unit's Wi-Fi, its session ends, and no
+new one starts while the sharing is on (the phone comes onto Bluetooth
+and never joins; after three attempts it is shown as "Unreachable"). The
+unit's log is in RAM and stays while the ignition is on: do what needs
+CarPlay with the sharing off, then switch it on and read the log.
 
 ### The Wi-Fi passphrase
 
@@ -79,6 +88,19 @@ over the shell, `tools/unit-ssh '/opt/autotop/bin/logs-pack /tmp/l.tar'`
 and `--get`. They name the phones the unit knows; the unit sends them
 nowhere by itself. They are this session's only: logs live in RAM and are
 gone at power-off.
+
+Two kinds of event leave a short record that outlasts the ignition, in
+`/mnt/state/autotop/faults/` (`/opt/autotop/bin/fault-save`), and the tar
+above carries them too. `fault-NNNN.txt`, the newest five: the launcher
+ended unasked, or a CarPlay session did. `connect-NNNN.txt`, the newest
+eight: the unit gave up on a phone ("Unreachable"), the first of each kind
+in a run (not found by Bluetooth; on hands-free, and CarPlay did not
+start). Each holds the end of the launcher's own log, which has event
+codes and counts and never a name or an address, the MCU link's, and the
+kernel's messages; a connect record also which addresses the access point
+gave out. In the launcher's log every CarPlay start and every failed one
+says how many are on the access point: 0 after a failed start means the
+phone never joined the Wi-Fi.
 
 ## A state partition that repairs itself
 

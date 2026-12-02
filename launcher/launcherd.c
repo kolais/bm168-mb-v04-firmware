@@ -368,6 +368,26 @@ static void mcu2(int cmd, int a, int b)
 static int pic_source = -1;
 static unsigned pic_skipped;
 
+/* The MCU keeps the unit's sound shut off from its own power-on until the
+ * ARM asks to be heard: 04 02 (read in its firmware; the launcher was silent
+ * until the first CarPlay session of every drive, the car, 2026-12-01). It
+ * acts on that only while the picture is the unit's and the car shows no
+ * camera or parking view, and forgets it otherwise; and whenever the picture
+ * goes to the car it stops passing the steering wheel's track keys until it
+ * is asked again. So: asked a second after the unit's picture has come,
+ * whoever brought it (the switch takes the MCU about half a second), and
+ * again when a parking view is over. Asked twice it does nothing new. On a
+ * car where the MCU puts the head unit on AUX by walking its menu (not the
+ * F48 this was made on: a setting of the MCU), that walk now starts when
+ * the unit's picture comes, not only when CarPlay does. */
+#define HEARD_AFTER_MS 1000
+static long heard_at_ms;	/* ask then; 0: nothing due */
+
+static void heard_when_shown(void)
+{
+	heard_at_ms = pic_source == 0 ? now_ms() + HEARD_AFTER_MS : 0;
+}
+
 static void picture_to(int src)
 {
 	if (pic_source == src) {
@@ -376,6 +396,7 @@ static void picture_to(int src)
 	}
 	mcu2(0x4C, 0x00, src);
 	pic_source = src;
+	heard_when_shown();
 }
 static void picture_to_unit(void) { picture_to(0); }
 static void picture_to_car(void) { picture_to(1); }
@@ -450,6 +471,8 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 			if (changed)
 				say("picture source: %s %d (repeats not sent: %u)", d[1] ? "car" : "unit", d[1], pic_skipped);
 			pic_source = d[1];
+			if (changed)	/* the MCU's own doing (a long MENU, a camera view over), or our first sight of it */
+				heard_when_shown();
 			/* The MCU brought the picture back to the unit by itself (a
 			 * long MENU) while CarPlay waits behind the cover: to the
 			 * front with it. */
@@ -826,7 +849,8 @@ static const struct {
 	const char *key;	/* in the file, and in the log */
 	int min, max;
 } driver_set[] = {
-	{ SET_CONNECT_AT_IGNITION, "ignition", 0, 1 }, { SET_BRIGHTNESS, "brightness", 10, 100 },
+	{ SET_CONNECT_AT_IGNITION, "ignition", 0, 1 }, { SET_WHEEL_UP_NEXT, "wheel-up-next", 0, 1 },
+	{ SET_BRIGHTNESS, "brightness", 10, 100 },
 	{ SET_EFFECTS, "effects", 0, 1 }, { SET_SOUNDS, "sounds", 0, 2 }, { SET_SOUND_VOLUME, "sound-volume", 1, 10 },
 	{ SET_VOLUME_MEDIA, "media", 0, 40 }, { SET_VOLUME_CALL, "call", 0, 40 },
 	{ SET_VOLUME_NAVIGATION, "navigation", 0, 40 }, { SET_REVERSING, "reversing", 0, UI_REV_KEEP },
@@ -1034,6 +1058,8 @@ static void reversing(int on)
 			say("reversing over: music on again");
 		}
 	}
+	if (!on)	/* asked during the view, the MCU did not listen */
+		heard_when_shown();
 	volume_apply();
 }
 
@@ -1146,6 +1172,11 @@ static void audio_tick(void)
 	if (prompt_on && now_ms() - prompt_at_ms > 60000) {	/* its end was never said */
 		prompt_on = 0;
 		volume_apply();
+	}
+	if (heard_at_ms && now_ms() >= heard_at_ms) {
+		heard_at_ms = 0;
+		if (pic_source == 0 && !reversing_now)	/* a view that is on: its end asks again */
+			mcu1(0x04, 0x02);
 	}
 }
 
@@ -1681,7 +1712,8 @@ static void start_carplay(void)
 	returning = 0;		/* a new session: its first frames are garbled */
 	phone_released = 0;
 	start_at = now();
-	say("CarPlay start requested (phone %d of %d)", target + 1, nphones);
+	/* Who is on the access point already is said with it: see carplay_down(). */
+	say("CarPlay start requested (phone %d of %d), %d on the access point", target + 1, nphones, io_ap_clients());
 }
 
 /* CarPlay went down or a start failed (not our own stop). The phone has to
@@ -1708,16 +1740,30 @@ static void carplay_down(void)
 		idle_screen();
 		picture_to_car();
 	}
+	/* Who is on the access point is said with every start and every failed
+	 * one: 0 after a start of 30 s means the phone never joined, which is
+	 * how three starts end as "Unreachable". Seen in the car with an
+	 * iPhone that was sharing its internet with a computer (Personal
+	 * Hotspot, over USB too: it then stays off the unit's Wi-Fi,
+	 * 2026-12-02). A day earlier the blame went to that computer being on
+	 * the access point first, and version 12 put such a client off before
+	 * every start; that was never seen to act and was taken out again. */
+	int on_ap = was_up ? -1 : io_ap_clients();
+
 	if (start_fails > 2) {
-		say("CarPlay: 3 failed starts on phone %d", target + 1);
+		say("CarPlay: 3 failed starts on phone %d, %d on the access point", target + 1, on_ap);
 		give_up(target, 0);
 		return;
 	}
 	if (!bt_released && phone_connected && bt_phone == target) {
-		say("CarPlay start failed (%d): retry in 3 s", start_fails);
+		say("CarPlay start failed (%d), %d on the access point: retry in 3 s", start_fails, on_ap);
 		next_try = now() + 3;
-	} else {
+	} else if (was_up) {
 		say("CarPlay down: seeking phone %d", target + 1);
+		seek(target, 2, was_switch, 0);
+	} else {
+		say("CarPlay start failed (%d), %d on the access point, the phone no longer on hands-free: seeking phone %d",
+		    start_fails, on_ap, target + 1);
 		seek(target, 2, was_switch, 0);
 	}
 	if (watching && ui_ok && target >= 0 && target < nphones)
@@ -1733,6 +1779,18 @@ static void carplay_down(void)
  * could make iOS ignore the unit; the driver's tap tries again. */
 static void give_up(int phone, int page_again)
 {
+	static int kept[2];	/* a record of each kind has been kept in this run */
+
+	/* The log of the attempt is kept across power-off, as a fault's is: the
+	 * driver who finds a phone "Unreachable" cannot hand the log over
+	 * before the ignition is off (2026-12-02: a second report of it, and
+	 * again nothing to read). The first of each kind in a run of the
+	 * launcher, so that a phone that is simply not in the car, paged again
+	 * every half minute, costs the flash one record a drive. */
+	if (!kept[!!page_again]) {
+		kept[!!page_again] = 1;
+		io_connect_failed(page_again ? "phone not found by Bluetooth" : "CarPlay did not start on a phone that was on hands-free");
+	}
 	if (phone >= 0 && phone < nphones)
 		set_unreachable(phones[phone].addr, 1);
 	if (!page_again)
@@ -2629,10 +2687,13 @@ void core_key(char c)
 {
 	if (c == 'n' || c == 'v') {
 		/* The steering wheel's up and down: the next and the previous
-		 * track, as stock's launcher passed them (carplay's keys 7 and
-		 * 8), whichever picture is on the screen. */
+		 * track (carplay's keys 7 and 8), whichever picture is on the
+		 * screen. Sent as stock's launcher sent them (MCU key 15 as 7,
+		 * 16 as 8), up was the previous track (the car, 2026-12-01),
+		 * which is how the car's own lists run; which way up goes is
+		 * the driver's choice ("Steering wheel up"). */
 		if (state == UP)
-			cp_key(c == 'n' ? 7 : 8);
+			cp_key((c == 'n') == !model.set[SET_WHEEL_UP_NEXT] ? 7 : 8);
 		return;
 	}
 	if (!ui_ok)
@@ -2688,6 +2749,10 @@ static void send_touch(int type, int x, int y)
 	io_call(CP_DEST, CP_PATH, CP_IFACE, "requestTouchStatus", a, 3);
 }
 
+/* The MCU shows the unit's picture about 0.6 s after it is asked to (the
+ * backlight is off meanwhile), and nobody answers a picture in under 0.2 s. */
+#define BROUGHT_QUIET_MS 800
+
 /* The first finger, per gesture. The launcher's, if the unit's picture is
  * showing and the navigation says so (a launcher screen, the cover, the
  * banner and 24px around it); CarPlay's, if a session has the screen and
@@ -2698,11 +2763,23 @@ static void send_touch(int type, int x, int y)
  * the unit's picture forward again.) */
 void core_touch(int type, int x, int y)
 {
-	static int owner;	/* per gesture: 1 the launcher, 2 CarPlay, 3 bring Home, 4 bring CarPlay */
+	static int owner;	/* per gesture: 1 the launcher, 2 CarPlay, 3 bring Home, 4 bring CarPlay, 0 nobody */
+	static long brought_ms;	/* a touch on the car's picture brought the unit's then */
 
-	if (type == 1)
+	if (type == 1) {
 		owner = ui_ok && pic_source == 0 && ui_nav_owns(x, y) ? 1 :
 			state == UP && phone_screen ? (pic_source == 1 ? 4 : 2) : 3;
+		/* A second touch before the unit's picture can have been seen was
+		 * meant for the car's picture too (a double tap, a finger that
+		 * bounced), not for what stands at that place on Home or in
+		 * CarPlay (the car, 2026-12-01: it switched pairing on). */
+		if (brought_ms && now_ms() - brought_ms < BROUGHT_QUIET_MS) {
+			say("touch %ld ms after the one that brought the unit's picture: left out", now_ms() - brought_ms);
+			owner = 0;
+		} else if (owner == 3 || owner == 4) {
+			brought_ms = now_ms();
+		}
+	}
 	if (owner == 1)
 		ui_display_touch(x, y, type != 3);
 	else if (owner == 2)
@@ -2748,6 +2825,7 @@ static void settings_start(void)
 	memset(kept, 0, sizeof(kept));
 	d->used = 1;
 	d->set[SET_CONNECT_AT_IGNITION] = config("CONNECT_AT_IGNITION", 1, 0, 1);
+	d->set[SET_WHEEL_UP_NEXT] = 1;	/* owner, 2026-12-01: up is the next track (the car's own way is the other) */
 	d->set[SET_BRIGHTNESS] = 60;	/* the start frame's 61 3c */
 	d->set[SET_EFFECTS] = config("VISUAL_EFFECTS", 1, 0, 1);	/* Full: the unit holds it (measured and seen, 2026-11-23) */
 	d->set[SET_SOUNDS] = 1;	/* "Actions": everything but the per-detent tick */

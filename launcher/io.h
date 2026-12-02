@@ -42,6 +42,8 @@ void io_sound_volume(int level);	/* their loudness, 1-10: 3 dB a step, 5 as the 
 void io_app_confirm(void);		/* the app that runs is good: a trial of it is over; does not wait */
 void io_fault(const char *what);		/* keep a short record of a fault across power-off (the logs are in RAM);
 					 * does not wait */
+void io_connect_failed(const char *what);	/* the same for a phone the unit gave up on: records of their own, so
+					 * that neither kind pushes the other out */
 int io_dev_state(void);			/* developer access (recovery/plan-a/dev-access): 1 the image has a key for it, +2 it is on */
 void io_dev_access(int on);		/* switch it, now and for the starts to come; does not wait. While it is on,
 					 * io_rotate_ap() gives the same passphrase every time: one made when it

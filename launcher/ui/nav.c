@@ -21,6 +21,7 @@ enum act {
 
 static const char *const off_on[] = { "Off", "On", NULL };
 static const char *const left_right[] = { "Left", "Right", NULL };
+static const char *const wheel_up[] = { "Previous track", "Next track", NULL };
 static const char *const sound_levels[] = { "Off", "Actions", "All", NULL };
 static const char *const reversing[] = { "Lower", "Pause", "No change", NULL };
 
@@ -43,6 +44,7 @@ static const struct {
 } settings[SET_COUNT] = {
 	[SET_CONNECT_AT_IGNITION] = { "Connect at ignition", off_on, 0, 0, 0, NULL },
 	[SET_OFFER_OTHER_PHONE] = { "Offer other phone in CarPlay", off_on, 0, 0, 0, NULL },
+	[SET_WHEEL_UP_NEXT] = { "Steering wheel up", wheel_up, 0, 0, 0, NULL },
 	[SET_BRIGHTNESS] = { "Brightness", NULL, 10, 100, 5, "%" },
 	[SET_STEERING_RIGHT] = { "Steering side", left_right, 0, 0, 0, NULL },
 	[SET_EFFECTS] = { "Visual effects", off_on, 0, 0, 0, NULL },
@@ -225,6 +227,7 @@ static void build(void)
 		add_setting(SET_CONNECT_AT_IGNITION);
 		add_setting(SET_OFFER_OTHER_PHONE);
 		add_open("Paired phones", PAGE_PHONES);
+		add_setting(SET_WHEEL_UP_NEXT);	/* after the phones: the rows above keep their places */
 		break;
 	}
 	case PAGE_PHONES:

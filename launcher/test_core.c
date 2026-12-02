@@ -263,6 +263,11 @@ void io_fault(const char *what)
 	rec("fault %s", what);
 }
 
+void io_connect_failed(const char *what)
+{
+	rec("connect record %s", what);
+}
+
 static int dev_state;	/* a scenario's image: 1 built with a developer's key, +2 access is on */
 
 int io_dev_state(void)
@@ -585,6 +590,9 @@ static void profile(int code)	/* the patched MCU: the car's driver profile, fres
 	mcu(0xE6, 4, 0x02, 0x3A, code, 0x01);
 }
 
+#define WHEEL(code) mcu(0xD0, 5, 0x4B, 0x81, 0x00, code, 0x00)	/* a key of the steering wheel */
+#define PARKING(on) mcu(0x8B, 1, on)	/* the car's camera or parking view comes, goes */
+
 /* The iDrive controller, as the MCU reports it (codes from the car). */
 static void knob(char c)
 {
@@ -613,6 +621,14 @@ static void tap(int x, int y)
 	run(60);
 	core_touch(3, x, y);
 	run(60);
+}
+
+/* A touch on the car's picture brings the unit's. What the driver does next
+ * comes once the picture is seen: a touch sooner than that is left out. */
+static void wake(void)
+{
+	tap(640, 300);
+	run(700);
 }
 
 /* Where things are, with the driver on the right (the sample root says so):
@@ -752,7 +768,7 @@ static void nobody_drives(void)
 	run(6000);
 	THEN("bt CD");	/* Bluetooth off: nothing connects by itself */
 	THEN("bt P0");
-	tap(640, 300);	/* a touch on the car's picture brings Home */
+	wake();	/* a touch on the car's picture brings Home */
 	THEN("mcu 4c 00 00");
 }
 
@@ -776,7 +792,7 @@ static void s_no_profile(void)
 	NOT("bt CCAABBCCDDEE01");
 	NOT("mcu 4c 00 00");
 	CHECK(same(screen(), "home"));
-	tap(640, 300);	/* on the car's picture: Home comes, and the touch does nothing else */
+	wake();	/* on the car's picture: Home comes, and the touch does nothing else */
 	THEN("mcu 4c 00 00");
 	NOT("screen wait connecting");
 	tap(TILE_X(0), TILE_Y);
@@ -863,7 +879,7 @@ static void s_profile_takes_phone(void)
 	run(1000);
 	CHECK(model()->profile == 3 && same(model()->carplay, ""));	/* the status says the profile; no chip */
 	cursor = 0;
-	tap(640, 300);
+	wake();
 	tap(TILE_X(1), TILE_Y);	/* "Phone two" */
 	THEN("screen wait connecting");
 	run(5000);
@@ -934,7 +950,10 @@ static void s_car_picture_over_carplay(void)
 	NOT("screen home");	/* CarPlay is behind it, not Home */
 	mcu(0xDE, 2, 0x00, 0x00);
 	run(100);
-	cursor = 0;
+	cursor = n_did;
+	tap(640, 300);	/* at once: not meant for a CarPlay nobody had seen yet */
+	NOT("cp touch");
+	run(600);
 	tap(640, 300);
 	THEN("cp touch 1");
 	knob('r');
@@ -984,7 +1003,7 @@ static void s_guest(void)
 	picture("home-guest");
 	run(30000);
 	NOT("bt P1");
-	tap(640, 300);
+	wake();
 	THEN("mcu 4c 00 00");
 	tap(TILE_X(1), TILE_Y);
 	THEN("screen wait connecting");
@@ -1036,6 +1055,7 @@ static void s_unreachable_auto(void)
 	NOT("screen wait failed");	/* nobody was watching */
 	NOT("mcu 4c 00 00");
 	NOT("bt P0");	/* Bluetooth stays on for the next page */
+	THEN("connect record phone not found by Bluetooth");	/* the attempt's log outlasts the ignition */
 	bt("IB");	/* the other phone gets onto hands-free somehow: it gets no CarPlay */
 	bt("SAPhone two");
 	run(1000);
@@ -1103,7 +1123,7 @@ static void s_cancel(void)
 	run(8200);
 	tap(640, 300);
 	cp(63);	/* (the driver left CarPlay by its car icon) */
-	tap(640, 300);
+	wake();
 	THEN("screen home");
 	tap(TILE_X(1), TILE_Y);
 	THEN("screen wait connecting");
@@ -1207,6 +1227,7 @@ static void s_failed_starts(void)
 	THEN("cp requestLinkStatus 7 3");
 	cp(8);	/* the third failure: given up */
 	run(1000);
+	THEN("connect record CarPlay did not start on a phone that was on hands-free");
 	THEN("bt CD");
 	THEN("bt P0");
 	CHECK(same(screen(), "home") && model()->phones[0].state == PHONE_UNREACHABLE);
@@ -1214,6 +1235,136 @@ static void s_failed_starts(void)
 	run(120000);
 	NOT("cp requestLinkStatus 7 3");
 	NOT("bt P1");
+}
+
+/* A phone given up on leaves a record that outlasts the ignition (the logs
+ * are in RAM): the first of each kind in a run of the launcher, so that a
+ * phone that is simply not in the car, paged every half minute, writes the
+ * flash once. */
+static void s_connect_records(void)
+{
+	start_up();
+	profile(0x11);
+	run(1500);
+	THEN("bt CCAABBCCDDEE01");
+	run(3000);
+	bt("IA");
+	run(3000);
+	THEN("bt CCAABBCCDDEE01");
+	run(3000);
+	bt("IA");
+	run(2000);
+	THEN("connect record phone not found by Bluetooth");
+	run(32000);
+	THEN("bt CCAABBCCDDEE01");	/* half a minute later: paged again, and again not there */
+	run(3000);
+	bt("IA");
+	run(2000);
+	CHECK(model()->phones[0].state == PHONE_UNREACHABLE);
+	NOT("connect record phone not found by Bluetooth");
+	run(32000);
+	THEN("bt CCAABBCCDDEE01");
+	run(1500);
+	phone_answers("Phone one", "AA:BB:CC:DD:EE:01");	/* now it is there, and CarPlay will not start */
+	cp(8);
+	run(3200);
+	THEN("cp requestLinkStatus 7 3");
+	cp(8);
+	run(3200);
+	THEN("cp requestLinkStatus 7 3");
+	cp(8);
+	run(1000);
+	THEN("connect record CarPlay did not start on a phone that was on hands-free");	/* another kind: kept too */
+	CHECK(model()->phones[0].state == PHONE_UNREACHABLE);
+	wake();
+	tap(TILE_X(0), TILE_Y);	/* the driver tries again, with the same end */
+	THEN("screen wait connecting");
+	run(5000);
+	bt("IS1");
+	run(3000);
+	phone_answers("Phone one", "AA:BB:CC:DD:EE:01");
+	cp(8);
+	run(3200);
+	cp(8);
+	run(3200);
+	cp(8);
+	run(1000);
+	THEN("screen wait failed");
+	NOT("connect record CarPlay did not start on a phone that was on hands-free");
+}
+
+/* The MCU keeps the unit silent from its power-on until it is asked (04 02),
+ * and it listens only while the unit's picture is on the screen and the car
+ * shows no parking view. So it is asked a second after that picture has
+ * come, whoever brought it, and when a parking view is over. */
+static void s_heard(void)
+{
+	start_up();
+	mcu(0xDE, 2, 0x00, 0x01);	/* the MCU's word every 3 s: the car's picture */
+	run(20000);
+	cursor = 0;
+	NOT("mcu 04 02");	/* asked now, the MCU would not listen */
+	tap(640, 300);	/* a touch brings Home */
+	THEN("mcu 4c 00 00");
+	run(800);
+	NOT("mcu 04 02");	/* the MCU is still switching */
+	run(200);
+	THEN("mcu 04 02");
+	mcu(0xDE, 2, 0x00, 0x00);
+	run(10000);
+	NOT("mcu 04 02");	/* once */
+	knob('m');	/* MENU: the car's picture */
+	THEN("mcu 4c 00 01");
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(5000);
+	NOT("mcu 04 02");
+	mcu(0xDE, 2, 0x00, 0x00);	/* a long MENU: the MCU brings the unit's picture by itself */
+	run(900);
+	NOT("mcu 04 02");
+	run(200);
+	THEN("mcu 04 02");	/* asked again: the MCU had also stopped passing the wheel's track keys */
+	/* A parking view while the unit's picture comes back: not asked into
+	 * it; asked when it is over. */
+	knob('m');
+	THEN("mcu 4c 00 01");
+	PARKING(1);
+	mcu(0xDE, 2, 0x00, 0x02);	/* the camera's picture */
+	run(4000);
+	mcu(0xDE, 2, 0x00, 0x00);	/* the MCU goes back to the unit's, the view still reported */
+	run(3000);
+	NOT("mcu 04 02");
+	PARKING(0);
+	run(900);
+	NOT("mcu 04 02");
+	run(200);
+	THEN("mcu 04 02");
+	/* A view over while the car's picture shows: nothing to ask. */
+	knob('m');
+	THEN("mcu 4c 00 01");
+	PARKING(1);
+	PARKING(0);
+	run(3000);
+	NOT("mcu 04 02");
+}
+
+/* A second touch right after the one that brought the unit's picture was
+ * meant for the car's picture too (a double tap): it is left out, and the
+ * next one, once the picture has been seen, is Home's. */
+static void s_touch_after_wake(void)
+{
+	start_up();
+	run(9000);
+	cursor = n_did;
+	tap(640, 300);
+	THEN("mcu 4c 00 00");
+	tap(TILE_X(0), TILE_Y);	/* 0.12 s later, where a phone's tile is */
+	tap(TILE_X(2), TILE_Y);	/* and again, on "Pair a phone" */
+	NOT("screen wait connecting");
+	NOT("screen wait pairing");
+	NOT("bt P1");
+	run(500);	/* the picture has been seen */
+	tap(TILE_X(0), TILE_Y);
+	THEN("screen wait connecting");
 }
 
 /* CarPlay's car icon: the BMW picture, CarPlay alive behind. A touch brings
@@ -1225,7 +1376,7 @@ static void s_car_icon(void)
 	cp(63);
 	THEN("screen cover");
 	THEN("mcu 4c 00 01");
-	tap(640, 300);
+	wake();
 	THEN("screen home");
 	THEN("mcu 4c 00 00");
 	CHECK(st().focus == 0 && model()->phones[0].state == PHONE_CONNECTED);
@@ -1248,7 +1399,7 @@ static void s_car_icon(void)
 	/* And if no frame comes at all, the cover goes after 1.5 s. */
 	cp(63);
 	THEN("screen cover");
-	tap(640, 300);
+	wake();
 	THEN("screen home");
 	tap(TILE_X(0), TILE_Y);
 	THEN("screen cover");
@@ -1271,7 +1422,7 @@ static void s_menu(void)
 	knob('m');
 	THEN("screen cover");
 	THEN("mcu 4c 00 01");
-	tap(640, 300);	/* a touch there brings Home, not a press into CarPlay */
+	wake();	/* a touch there brings Home, not a press into CarPlay */
 	THEN("screen home");
 	THEN("mcu 4c 00 00");
 	NOT("cp touch 1");
@@ -1447,7 +1598,7 @@ static void s_rename(void)
 	NOT("state save");
 	run(3500);
 	THEN("state save");	/* a few seconds after the change */
-	knobs("rrrr" "p" "rrrr" "p");	/* "Back" twice: Home */
+	knobs("rrrrr" "p" "rrrr" "p");	/* "Back" twice: Home */
 	THEN("screen home");
 	tap(TILE_X(0), TILE_Y);	/* the phone is still paired: it is paged as before */
 	THEN("screen wait connecting");
@@ -1473,7 +1624,7 @@ static void s_rename_in_session(void)
 	drive_with_profile();	/* phone one in CarPlay */
 	run(8200);
 	cp(63);	/* the car's icon */
-	tap(640, 300);
+	wake();
 	THEN("screen home");
 	knobs("rrr" "p");
 	THEN("screen list Settings");
@@ -1483,7 +1634,7 @@ static void s_rename_in_session(void)
 	THEN("put /data/autotop-name TESTKITA");
 	NOT("carplay end");	/* a session is running: not now */
 	NOT("ap rotate");	/* nor is its Wi-Fi cut */
-	knobs("rrrr" "p" "rrrr" "p");
+	knobs("rrrrr" "p" "rrrr" "p");
 	THEN("screen home");
 	tap(TILE_X(1), TILE_Y);	/* the other phone */
 	THEN("cp requestLinkStatus 7 24");
@@ -1661,7 +1812,7 @@ static void s_pairing_before_connected(void)
 	session_comes_up();	/* no banner: there is no other phone to offer */
 	run(8200);
 	cp(63);	/* the car's icon: Home, the session stays */
-	tap(640, 300);
+	wake();
 	THEN("screen home");
 	CHECK(model()->phones[0].state == PHONE_CONNECTED);
 	tap(TILE_X(2), TILE_Y);	/* "Pair a phone" */
@@ -1987,9 +2138,6 @@ static void s_wrong_phone(void)
 
 /* ---- the sound: volumes, reversing, the equaliser, and whose settings ---- */
 
-#define WHEEL(code) mcu(0xD0, 5, 0x4B, 0x81, 0x00, code, 0x00)
-#define PARKING(on) mcu(0x8B, 1, on)
-
 /* The first start of this software: the MCU says what it has, and that is
  * what the settings begin with; nothing is changed in the MCU. */
 static void s_first_start(void)
@@ -2190,12 +2338,13 @@ static void s_reversing_keep(void)
 }
 
 /* The steering wheel's up and down: the next and the previous track, while
- * a session runs. */
+ * a session runs. Which way up goes is the driver's: the next track unless
+ * chosen otherwise (the MCU's key 15 is then carplay's 8, as seen in the car). */
 static void s_track_keys(void)
 {
 	start_up();
 	WHEEL(0x15);
-	NOT("cp requestKeyValue 7");
+	NOT("cp requestKeyValue 8");
 	profile(0x11);
 	run(1500);
 	run(1500);
@@ -2203,12 +2352,25 @@ static void s_track_keys(void)
 	session_comes_up();
 	cursor = n_did;
 	WHEEL(0x15);
+	THEN("cp requestKeyValue 8");
+	WHEEL(0x16);
+	THEN("cp requestKeyValue 7");
+	cp(63);	/* the car's picture, the session behind it: still the phone's keys */
+	WHEEL(0x15);
+	THEN("cp requestKeyValue 8");
+}
+
+/* "Steering wheel up: Previous track": as stock's launcher sent the keys. */
+static void s_track_keys_car_way(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 wheel-up-next 0 media 30\n");
+	drive_with_profile();
+	cursor = n_did;
+	WHEEL(0x15);
 	THEN("cp requestKeyValue 7");
 	WHEEL(0x16);
 	THEN("cp requestKeyValue 8");
-	cp(63);	/* the car's picture, the session behind it: still the phone's keys */
-	WHEEL(0x15);
-	THEN("cp requestKeyValue 7");
+	CHECK(model()->set[SET_WHEEL_UP_NEXT] == 0);
 }
 
 /* The equaliser: a preset from its list, a band by hand. The MCU writes its
@@ -2302,6 +2464,9 @@ static const struct {
 	{ "switch", s_switch, "11:1 00:2 aa:0", NULL },
 	{ "refused-page", s_refused_page, "11:1 00:2 aa:0", NULL },
 	{ "failed-starts", s_failed_starts, "11:1 00:2 aa:0", NULL },
+	{ "connect-records", s_connect_records, "11:1 00:2 aa:0", NULL },
+	{ "heard", s_heard, "11:1 00:2 aa:0", NULL },
+	{ "touch-after-wake", s_touch_after_wake, "11:1 00:2 aa:0", NULL },
 	{ "car-icon", s_car_icon, "11:1 00:2 aa:0", NULL },
 	{ "menu", s_menu, "11:1 00:2 aa:0", NULL },
 	{ "knob", s_knob, "11:1 00:2 aa:0", NULL },
@@ -2342,6 +2507,7 @@ static const struct {
 	{ "reversing-pause", s_reversing_pause, "11:1 00:2 aa:0", NULL },
 	{ "reversing-keep", s_reversing_keep, "11:1 00:2 aa:0", NULL },
 	{ "track-keys", s_track_keys, "11:1 00:2 aa:0", NULL },
+	{ "track-keys-car-way", s_track_keys_car_way, "11:1 00:2 aa:0", NULL },
 	{ "equaliser", s_equaliser, "11:1 00:2 aa:0", NULL },
 	{ "kept-settings", s_kept_settings, "11:1 00:2 aa:0", NULL },
 	{ "settings-from-before", s_settings_from_before, "11:1 00:2 aa:0", NULL },

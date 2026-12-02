@@ -15,34 +15,46 @@
 # addresses or PINs), the MCU link's log, and the kernel's messages. Not the
 # vendor's CarPlay and Bluetooth logs, which name phones.
 #
-# At most one record a minute, so that a fault that repeats cannot wear the
-# flash. Exit 0 kept, 1 not (a line says why).
+# FAULT_KIND=connect (launcherd, when it gives up on a phone: "Unreachable")
+# keeps records of their own beside, connect-NNNN.txt, the newest eight: more
+# of the launcher's log, since an attempt runs to two minutes, and the
+# addresses the access point gave out (the address server's lines: no names,
+# no hardware addresses), which tell whether anything joined it.
+#
+# At most one record of a kind a minute, so that a fault that repeats cannot
+# wear the flash. Exit 0 kept, 1 not (a line says why).
 B=${B:-/bin/busybox}
 STATE=${STATE:-/mnt/state}
 D=$STATE/autotop/faults
 T=${T:-/tmp}
-KEEP=5
+R=${R:-/mnt/stock}
+KIND=fault; KEEP=5; LINES=120; BYTES=28000
+[ "${FAULT_KIND:-}" = connect ] && { KIND=connect; KEEP=8; LINES=260; BYTES=44000; }
 say() { echo "fault-save: $*"; }
 up() { $B cut -d. -f1 /proc/uptime 2> /dev/null || echo 0; }
 
 [ -n "${FAULT_SAVE_TEST:-}" ] || $B grep -q " $STATE ubifs " /proc/mounts || { say 'no state partition'; exit 1; }
 now=$(up)
-last=$($B cat $T/fault-save.last 2> /dev/null || echo -999)
+last=$($B cat $T/fault-save-$KIND.last 2> /dev/null || echo -999)
 [ $((now - last)) -lt 60 ] && [ -z "${FAULT_SAVE_NOW:-}" ] && { say 'one was kept less than a minute ago'; exit 1; }
-echo $now > $T/fault-save.last
+echo $now > $T/fault-save-$KIND.last
 
 new=$T/fault-save.$$
 {
-    echo "fault: $*"
+    echo "$KIND: $*"
     echo "uptime $now s; app $(/opt/autotop/app-slot status 2> /dev/null | $B head -n 1)"
-    for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:120 mcu.log:30; do
+    for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:$LINES mcu.log:30; do
         [ -f $T/${f%:*} ] || continue
         echo "== ${f%:*} (last ${f#*:} lines)"
         $B tail -n ${f#*:} $T/${f%:*}
     done
+    if [ $KIND = connect ] && [ -f $R/tmp/hostapd.log ]; then
+        echo '== addresses given out on the access point (last 20 lines)'
+        $B grep '^udhcpd: ' $R/tmp/hostapd.log | $B tail -n 20
+    fi
     echo '== kernel (last 60 lines)'
     $B dmesg 2> /dev/null | $B tail -n 60
-} 2>&1 | $B tail -c 28000 > $new
+} 2>&1 | $B tail -c $BYTES > $new
 
 # The partition is read-only except while one of us writes (the same lock as state-save).
 if [ -z "${FAULT_SAVE_TEST:-}" ]; then
@@ -56,18 +68,18 @@ if [ -z "${FAULT_SAVE_TEST:-}" ]; then
 fi
 $B mkdir -p $D
 top=0
-for f in $D/fault-*.txt; do
+for f in $D/$KIND-*.txt; do
     [ -f "$f" ] || continue
-    k=${f##*/fault-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
+    k=${f##*/$KIND-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
     case "$k" in '' | *[!0-9]*) continue ;; esac
     [ $k -gt $top ] && top=$k
 done
-name=$(printf 'fault-%04d.txt' $((top + 1)))
+name=$(printf '%s-%04d.txt' $KIND $((top + 1)))
 $B cp $new $D/$name.new && $B mv $D/$name.new $D/$name
 rc=$?
-for f in $D/fault-*.txt; do
+for f in $D/$KIND-*.txt; do
     [ -f "$f" ] || continue
-    k=${f##*/fault-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
+    k=${f##*/$KIND-}; k=${k%.txt}; k=${k#0}; k=${k#0}; k=${k#0}
     case "$k" in '' | *[!0-9]*) continue ;; esac
     [ $k -le $((top + 1 - KEEP)) ] && $B rm -f "$f"
 done

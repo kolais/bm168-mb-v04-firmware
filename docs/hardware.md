@@ -95,10 +95,21 @@ to for its own Bluetooth calls and for a navigation that is not CarPlay's.
 With CarPlay as the source it never does, so the launcher moves the one
 level itself: for a call, for a spoken direction, for reversing.
 
-This part is new in app version 11. The frames are from reading the MCU's
-firmware and the stock launcher; the reversing report and CarPlay's status
-for a spoken direction had not yet been seen on the road when it was
-written.
+The MCU keeps the unit's sound shut off from its own power-on until the SoC
+asks to be heard: `04 02`. It acts on that only while the picture is the
+unit's and the car shows no camera or parking view, and does not remember
+a request it passed over. When the picture goes to the car it also stops
+passing the wheel's two keys until it is asked again. So the launcher
+sends `04 02` a second after the unit's picture has come, whoever brought
+it, and again when a parking view is over (app version 14; before that
+the launcher's own sounds were silent until the first CarPlay session of a
+drive). An MCU setting decides what else `04 02` does: on some cars the
+MCU then walks the head unit's menu to its AUX entry with made-up presses
+of the controller; on the car this was made on, nothing of the kind.
+
+The frames are from reading the MCU's firmware and the stock launcher.
+Seen on the road since: the reversing report, the wheel's keys, `04 02`.
+Not yet: CarPlay's status for a spoken direction.
 
 ## MCU
 
