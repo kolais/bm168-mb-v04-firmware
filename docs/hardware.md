@@ -107,6 +107,13 @@ drive). An MCU setting decides what else `04 02` does: on some cars the
 MCU then walks the head unit's menu to its AUX entry with made-up presses
 of the controller; on the car this was made on, nothing of the kind.
 
+While the car's ignition is off the MCU drops a request for a picture
+(`4C 00 n`) and forgets it, and `04 02` likewise; the unit is up from the
+moment the car wakes, so a phone can be in CarPlay before that. The MCU
+says `8A 01` when the ignition comes on and then reports the picture it
+shows every 3 s (`DE 00 n`): the launcher makes a request again that was
+never answered with its picture (app version 15).
+
 The frames are from reading the MCU's firmware and the stock launcher.
 Seen on the road since: the reversing report, the wheel's keys, `04 02`.
 Not yet: CarPlay's status for a spoken direction.

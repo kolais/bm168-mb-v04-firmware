@@ -388,15 +388,55 @@ static void heard_when_shown(void)
 	heard_at_ms = pic_source == 0 ? now_ms() + HEARD_AFTER_MS : 0;
 }
 
+/* The MCU drops a request for a picture while the car's ignition is off,
+ * and does not remember it (read in its firmware). The unit is up as soon
+ * as the car wakes, so a phone can be in CarPlay before the ignition is
+ * on: the picture then stayed the car's over a running session, and the
+ * session was silent, until a touch (the car, 2026-12-02). The MCU says
+ * which picture it shows when it changes it, and every 3 s while the
+ * ignition is on. So: a request it has never answered with that picture is
+ * made again when it says the ignition is on, and whenever it says another
+ * picture, no sooner than 1.5 s after the request (it answers within tens of
+ * ms; a report already on its way must not start the switch twice). Not
+ * during a parking view, when it would not listen, and no more than ten
+ * times. A picture it has shown and then left was left by its own key or
+ * for a camera: that is not undone. */
+#define PIC_AGAIN_MS 1500
+#define PIC_AGAIN_MAX 10
+static int pic_asked = -1;	/* the picture last asked for; -1: none yet */
+static int pic_said;		/* the MCU has said that picture since */
+static int pic_again;		/* times asked again */
+static long pic_asked_ms;
+static int reversing_now;	/* the car shows its camera or parking view */
+
 static void picture_to(int src)
 {
 	if (pic_source == src) {
 		pic_skipped++;
+		if (pic_asked != src) {	/* the MCU's own doing, and now our wish too */
+			pic_asked = src;
+			pic_said = 1;
+		}
 		return;
 	}
 	mcu2(0x4C, 0x00, src);
 	pic_source = src;
+	pic_asked = src;
+	pic_said = 0;
+	pic_again = 0;
+	pic_asked_ms = now_ms();
 	heard_when_shown();
+}
+
+static void picture_again(const char *when)
+{
+	if (pic_asked < 0 || pic_said || reversing_now || pic_again >= PIC_AGAIN_MAX ||
+	    now_ms() - pic_asked_ms < PIC_AGAIN_MS)
+		return;
+	pic_again++;
+	say("the MCU never said that the picture went to the %s: asked again (%d, %s)", pic_asked ? "car" : "unit",
+	    pic_again, when);
+	mcu2(0x4C, 0x00, pic_asked);
 }
 static void picture_to_unit(void) { picture_to(0); }
 static void picture_to_car(void) { picture_to(1); }
@@ -428,6 +468,8 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 		break;
 	case 0x8A:
 		say("ACC %s (data %d)", n >= 1 && d[0] == 0 ? "OFF" : "on", n >= 1 ? d[0] : -1);
+		if (n >= 1 && d[0])
+			picture_again("the ignition is on");
 		break;
 	case 0xB2:
 		say("panel key state %d code 0x%02x", n >= 1 ? d[0] : -1, n >= 2 ? d[1] : 0);
@@ -473,6 +515,12 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 			pic_source = d[1];
 			if (changed)	/* the MCU's own doing (a long MENU, a camera view over), or our first sight of it */
 				heard_when_shown();
+			if (d[1] != pic_asked) {
+				picture_again("it says another");
+			} else if (!pic_said) {	/* the picture asked for has come: with the ignition off before, only now */
+				pic_said = 1;
+				heard_when_shown();
+			}
 			/* The MCU brought the picture back to the unit by itself (a
 			 * long MENU) while CarPlay waits behind the cover: to the
 			 * front with it. */
@@ -970,7 +1018,6 @@ static int call_on, tel_on;	/* CarPlay: a call (12/13); its sound (37/38) */
 static int prompt_on;		/* CarPlay speaks a direction (35/36) */
 static long prompt_at_ms;
 static int music_on;		/* CarPlay plays music (39/40) */
-static int reversing_now;	/* the car shows its camera or parking view */
 static int resume_after;	/* we paused the music for it, and it was playing */
 static int audio_ready;		/* the first start's look at the MCU is over: ours may be sent */
 static int volume_sent = -1;

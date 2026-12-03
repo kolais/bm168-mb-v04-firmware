@@ -119,6 +119,7 @@ int io_mcu_open(void)
 
 /* The MCU's volume and tone, for a scenario that lets it answer (mcu_answers):
  * what it holds, and its replies, which reach launcherd at the next pass. */
+static int mcu_ignition_off;	/* a scenario's car has woken, and its ignition is not on yet */
 static int mcu_answers, mcu_volumes[3] = { 28, 26, 20 }, mcu_tones[3] = { 18, 12, 21 };
 static unsigned char mcu_replies[32][3];
 static int n_mcu_replies;
@@ -139,6 +140,10 @@ int io_mcu_write(const unsigned char *f, int n)
 	for (int i = 4; i < n - 1; i++)
 		snprintf(s + strlen(s), sizeof(s) - strlen(s), " %02x", f[i]);
 	rec("%s", s);
+	/* A picture asked for: the MCU says so at once, as it starts the switch.
+	 * Not with the car's ignition off: it drops the request. */
+	if (f[4] == 0x4C && f[5] == 0 && f[6] < 2 && !mcu_ignition_off)
+		mcu_reply(0xDE, 0, f[6]);
 	if (!mcu_answers)
 		return 0;
 	if (f[4] == 0x06 && f[5] < 3) {
@@ -501,6 +506,8 @@ static void run(int ms)
 		for (int i = 0; i < n_mcu_replies; i++)
 			if (mcu_replies[i][0] == 0x86)
 				mcu(0x86, 2, mcu_replies[i][1], mcu_replies[i][2]);
+			else if (mcu_replies[i][0] == 0xDE)
+				mcu(0xDE, 2, mcu_replies[i][1], mcu_replies[i][2]);
 			else
 				mcu(0x9C, 5, mcu_replies[i][1], mcu_replies[i][2], 0, 0, 0);
 		n_mcu_replies = 0;
@@ -1345,6 +1352,88 @@ static void s_heard(void)
 	PARKING(0);
 	run(3000);
 	NOT("mcu 04 02");
+}
+
+/* The unit is up as soon as the car wakes, and a phone can be in CarPlay
+ * before the ignition is on. The MCU drops a request for a picture until
+ * then, and forgets it: the launcher asks again when the MCU says the
+ * ignition is on, and is heard a second after the picture has come. */
+static void s_carplay_before_ignition(void)
+{
+	mcu_ignition_off = 1;
+	drive_with_profile();	/* "mcu 4c 00 00" went out, and the MCU dropped it */
+	run(9000);
+	cursor = n_did;
+	mcu_ignition_off = 0;
+	mcu(0x8A, 1, 0x01);	/* the ignition */
+	THEN("mcu 4c 00 00");	/* asked again, at once */
+	run(900);
+	NOT("mcu 04 02");
+	run(200);
+	THEN("mcu 04 02");	/* and the sound with it */
+	mcu(0xDE, 2, 0x00, 0x00);	/* the MCU's word every 3 s */
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x00);
+	run(3000);
+	NOT("mcu 4c 00 00");	/* once */
+	/* The driver's own long MENU after that is the driver's: not undone. */
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	NOT("mcu 4c 00 00");
+}
+
+/* The same, and the MCU's word of the ignition is missed: its report of the
+ * car's picture, 3 s on, does it. Straight into a parking view (reverse
+ * gear at once): not asked while it lasts, asked when it is over. */
+static void s_carplay_before_ignition_reversing(void)
+{
+	mcu_ignition_off = 1;
+	drive_with_profile();
+	run(9000);
+	cursor = n_did;
+	PARKING(1);	/* (the MCU would not listen now either) */
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	NOT("mcu 4c 00 00");
+	mcu_ignition_off = 0;
+	PARKING(0);
+	run(1500);
+	NOT("mcu 4c 00 00");	/* the picture is where the MCU has it: its next word tells */
+	mcu(0xDE, 2, 0x00, 0x01);
+	THEN("mcu 4c 00 00");
+	run(1100);
+	THEN("mcu 04 02");
+}
+
+/* A report that was on its way when the picture was asked for does not start
+ * the switch a second time; and an MCU that never gives the picture is not
+ * asked for ever. */
+static void s_picture_asked_again(void)
+{
+	mcu_ignition_off = 1;
+	nobody_drives();	/* a touch: "mcu 4c 00 00", dropped */
+	cursor = n_did;
+	knob('m');	/* MENU: the car's picture, asked and dropped as well */
+	THEN("mcu 4c 00 01");
+	tap(640, 300);
+	THEN("mcu 4c 00 00");
+	mcu(0xDE, 2, 0x00, 0x01);	/* 0.12 s after the request: sent before the MCU read it */
+	run(1000);
+	NOT("mcu 4c 00 00");
+	for (int k = 0; k < 10; k++) {
+		run(3000);
+		mcu(0xDE, 2, 0x00, 0x01);
+		THEN("mcu 4c 00 00");
+	}
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x01);
+	NOT("mcu 4c 00 00");	/* ten times, and no more */
 }
 
 /* A second touch right after the one that brought the unit's picture was
@@ -2467,6 +2556,9 @@ static const struct {
 	{ "connect-records", s_connect_records, "11:1 00:2 aa:0", NULL },
 	{ "heard", s_heard, "11:1 00:2 aa:0", NULL },
 	{ "touch-after-wake", s_touch_after_wake, "11:1 00:2 aa:0", NULL },
+	{ "carplay-before-ignition", s_carplay_before_ignition, "11:1 00:2 aa:0", NULL },
+	{ "carplay-before-ignition-reversing", s_carplay_before_ignition_reversing, "11:1 00:2 aa:0", NULL },
+	{ "picture-asked-again", s_picture_asked_again, "11:1 00:2 aa:0", NULL },
 	{ "car-icon", s_car_icon, "11:1 00:2 aa:0", NULL },
 	{ "menu", s_menu, "11:1 00:2 aa:0", NULL },
 	{ "knob", s_knob, "11:1 00:2 aa:0", NULL },
