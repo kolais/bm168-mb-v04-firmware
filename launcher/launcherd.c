@@ -428,6 +428,37 @@ static void picture_to(int src)
 	heard_when_shown();
 }
 
+/* CarPlay has the screen, the MCU says another picture than the unit's that
+ * was asked for, and has done so for half a minute (it speaks only with the
+ * ignition on): the driver is looking at the car's picture over a running
+ * session. Kept as a fault's record, once in a run, with whether a parking
+ * view is on, during which the MCU gives the picture to nobody (the car,
+ * 2026-12-03: a minute of the car's picture after pulling out, a touch and
+ * a long MENU without effect, and no log left to say why). */
+#define PIC_OVERDUE_MS 30000
+static long pic_wait_ms;	/* the MCU first said another picture then; 0: not waiting */
+static int carplay_shows(void);
+
+static void picture_overdue(void)
+{
+	static int kept;
+	char what[120];
+
+	if (pic_asked != 0 || pic_said || !carplay_shows()) {
+		pic_wait_ms = 0;
+		return;
+	}
+	if (!pic_wait_ms)
+		pic_wait_ms = now_ms();
+	if (kept || now_ms() - pic_wait_ms < PIC_OVERDUE_MS)
+		return;
+	kept = 1;
+	snprintf(what, sizeof(what), "CarPlay is up and the MCU has not given the unit's picture for %ld s (parking view %s)",
+		 (now_ms() - pic_wait_ms) / 1000, reversing_now ? "on" : "off");
+	say("%s", what);
+	io_fault(what);
+}
+
 static void picture_again(const char *when)
 {
 	if (pic_asked < 0 || pic_said || reversing_now || pic_again >= PIC_AGAIN_MAX ||
@@ -443,6 +474,19 @@ static void picture_to_car(void) { picture_to(1); }
 
 
 static int night = -1;	/* car illumination: -1 unknown, 0 day, 1 night */
+/* The car's ignition, as the MCU lets on: 8A and D0 'C' 'Q' when it changes
+ * (off: both about five seconds before the MCU cuts the unit's power, read
+ * in its firmware and seen in the car, 2026-11-21), and any report of the
+ * picture, which it makes only while the ignition is on. -1 not known: the
+ * unit is up from the moment the car wakes, and nothing says "off" then. */
+static int ignition = -1;
+static void ignition_is(int on);
+static void say_standing(const char *why);
+
+static int carplay_shows(void)
+{
+	return state == UP && phone_screen;
+}
 
 static void cp_link(int status);
 static void profile_report(int p, int fresh);
@@ -468,6 +512,8 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 		break;
 	case 0x8A:
 		say("ACC %s (data %d)", n >= 1 && d[0] == 0 ? "OFF" : "on", n >= 1 ? d[0] : -1);
+		if (n >= 1)
+			ignition_is(d[0] != 0);
 		if (n >= 1 && d[0])
 			picture_again("the ignition is on");
 		break;
@@ -492,6 +538,8 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 				say("CAN key %02x %02x%s", d[2], d[3], c ? "" : " (no use for it)");
 			if (c)
 				core_key(c);
+		} else if (n >= 3 && d[0] == 'C' && d[1] == 'Q' && (d[2] == '0' || d[2] == '1')) {
+			ignition_is(d[2] == '1');	/* the car's own word, 0.2 s before the MCU's 8A */
 		} else if (n >= 9 && d[0] == 0x10 && d[6] < 24 && d[7] < 60) {
 			/* The car's date and time (seen in the car, 2026-11-25: 10 00 00
 			 * yy mm dd hh mm ss, about once a minute): the top band's clock,
@@ -513,12 +561,16 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 			if (changed)
 				say("picture source: %s %d (repeats not sent: %u)", d[1] ? "car" : "unit", d[1], pic_skipped);
 			pic_source = d[1];
+			if (ignition != 1)	/* it speaks of the picture only with the ignition on */
+				ignition_is(1);
 			if (changed)	/* the MCU's own doing (a long MENU, a camera view over), or our first sight of it */
 				heard_when_shown();
 			if (d[1] != pic_asked) {
 				picture_again("it says another");
+				picture_overdue();
 			} else if (!pic_said) {	/* the picture asked for has come: with the ignition off before, only now */
 				pic_said = 1;
+				pic_wait_ms = 0;
 				heard_when_shown();
 			}
 			/* The MCU brought the picture back to the unit by itself (a
@@ -898,6 +950,7 @@ static const struct {
 	int min, max;
 } driver_set[] = {
 	{ SET_CONNECT_AT_IGNITION, "ignition", 0, 1 }, { SET_WHEEL_UP_NEXT, "wheel-up-next", 0, 1 },
+	{ SET_RESUME_MUSIC, "resume-music", 0, 1 },
 	{ SET_BRIGHTNESS, "brightness", 10, 100 },
 	{ SET_EFFECTS, "effects", 0, 1 }, { SET_SOUNDS, "sounds", 0, 2 }, { SET_SOUND_VOLUME, "sound-volume", 1, 10 },
 	{ SET_VOLUME_MEDIA, "media", 0, 40 }, { SET_VOLUME_CALL, "call", 0, 40 },
@@ -1105,8 +1158,10 @@ static void reversing(int on)
 			say("reversing over: music on again");
 		}
 	}
-	if (!on)	/* asked during the view, the MCU did not listen */
+	if (!on) {	/* asked during the view, the MCU did not listen */
 		heard_when_shown();
+		picture_again("the parking view is over");
+	}
 	volume_apply();
 }
 
@@ -1115,6 +1170,201 @@ static void session_sound_over(void)
 {
 	call_on = tel_on = prompt_on = music_on = resume_after = 0;
 	volume_apply();
+}
+
+/* ---- the music taken up again (owner, 2026-12-03: "remember I played music
+ * when I switched ignition off and when I'm back restart CarPlay with music
+ * back on", as newer cars do; however long the break) ----
+ *
+ * Which phones had music playing when their last session ended is a note on
+ * the state partition. What is noted follows what the session says (39 and
+ * 40) three seconds behind, so that a track's change counts for nothing.
+ * It is written down when the ignition goes off, as things stand at that
+ * moment: the MCU says so five seconds before it cuts the power, and a note
+ * takes under one. So a drive writes once at most, and nothing if the note
+ * reads so already. While the ignition is not known to be on (the unit is up
+ * whenever the car is awake, and a car that falls asleep says nothing) it is
+ * written as it changes. Music our own "Pause" for the parking view has
+ * stopped counts as playing. A session that ends is not a pause: the note
+ * stays as it stood, whether the ignition went or the phone did. When a session comes up on a phone of the note,
+ * carplay's play key is sent three seconds on, and once more five seconds
+ * later, unless music plays by then; not into a call, and into a parking view
+ * that pauses only when the view is over. Music that does not come is not
+ * asked for at the next session. */
+#define MUSIC_NOTE "music-playing"
+#define MUSIC_SETTLE_MS 3000
+#define MUSIC_PLAY_MS 3000
+#define MUSIC_PLAY_AGAIN_MS 5000
+#define MUSIC_WRITES_MAX 40	/* in one run of the launcher: nothing may wear the flash by mistake */
+static char music_phones[MAX_PHONES][18];	/* by address; "" a free place */
+static int music_writes;
+static char music_written[MAX_PHONES * 20];	/* the note as the state partition has it */
+static int music_was = -1;	/* this session: playing or not as last seen; -1 not looked yet */
+static long music_judge_ms;	/* what is seen then goes into the note */
+static int music_step;		/* our own start: the first (1) or second (2) asking is due; 0 none */
+static long music_step_ms;
+
+static void music_text(char *text, size_t len)
+{
+	text[0] = 0;
+	for (int k = 0; k < MAX_PHONES; k++)
+		if (music_phones[k][0])
+			snprintf(text + strlen(text), len - strlen(text), "%s\n", music_phones[k]);
+}
+
+static void music_load(void)
+{
+	char text[MAX_PHONES * 20], *save = NULL;
+	int n = io_note_get(MUSIC_NOTE, text, sizeof(text) - 1), k = 0;
+
+	memset(music_phones, 0, sizeof(music_phones));
+	if (n <= 0)
+		return;
+	text[n] = 0;
+	for (char *line = strtok_r(text, "\r\n", &save); line && k < MAX_PHONES; line = strtok_r(NULL, "\r\n", &save))
+		if (strlen(line) >= 12 && strlen(line) < sizeof(music_phones[0]))
+			snprintf(music_phones[k++], sizeof(music_phones[0]), "%s", line);
+	music_text(music_written, sizeof(music_written));
+	say("music: %d phone%s had it playing when last here", k, k == 1 ? "" : "s");
+}
+
+static int music_noted(const char *addr)
+{
+	for (int k = 0; k < MAX_PHONES; k++)
+		if (*addr && !strcmp(music_phones[k], addr))
+			return k;
+	return -1;
+}
+
+static void music_write(void)
+{
+	char text[sizeof(music_written)];
+
+	music_text(text, sizeof(text));
+	if (!strcmp(text, music_written))	/* it reads so already */
+		return;
+	if (music_writes >= MUSIC_WRITES_MAX) {
+		say("music: not written down any more in this run");
+		return;
+	}
+	music_writes++;
+	snprintf(music_written, sizeof(music_written), "%s", text);
+	say("music: the note written down (%d)", music_writes);
+	io_note_put(MUSIC_NOTE, text);
+}
+
+static void music_note(int phone, int playing)
+{
+	const char *addr = phones[phone].addr;
+	int at = music_noted(addr);
+
+	if ((at >= 0) == !!playing || !*addr || strlen(addr) >= sizeof(music_phones[0]))
+		return;
+	if (playing) {
+		for (at = 0; at < MAX_PHONES - 1 && music_phones[at][0]; at++)
+			;	/* a free place, or the last one's */
+		snprintf(music_phones[at], sizeof(music_phones[0]), "%s", addr);
+	} else {
+		music_phones[at][0] = 0;
+	}
+	say("music: phone %d %s: noted", phone + 1, playing ? "plays" : "has stopped");
+	if (ignition != 1)	/* nothing may warn us of the power going: now */
+		music_write();
+}
+
+/* The ignition has gone off: about five seconds of power are left. What
+ * plays at this moment is what is noted, and the note is written. */
+static void music_ignition_off(void)
+{
+	if (state == UP && target >= 0 && target < nphones && !music_step) {
+		music_was = music_on || resume_after;
+		music_judge_ms = 0;
+		music_note(target, music_was);
+	}
+	music_write();
+}
+
+/* A session has come up. */
+static void music_session(void)
+{
+	music_was = -1;
+	music_judge_ms = 0;
+	music_step = 0;
+	if (target < 0 || target >= nphones || music_noted(phones[target].addr) < 0)
+		return;
+	if (!model.set[SET_RESUME_MUSIC]) {
+		say("music: it played when phone %d was last here; \"Resume music\" is off", target + 1);
+		return;
+	}
+	say("music: it played when phone %d was last here: asked for in %d ms", target + 1, MUSIC_PLAY_MS);
+	music_step = 1;
+	music_step_ms = now_ms() + MUSIC_PLAY_MS;
+}
+
+/* How things stand, in a line, for whoever reads a kept log. */
+static void say_standing(const char *why)
+{
+	say("%s: state %d, the phone %s the screen, picture %d (asked for %d, %s), parking view %s, %d failed starts, "
+	    "music %s", why, state, phone_screen ? "has" : "has not", pic_source, pic_asked,
+	    pic_said ? "said" : "not said", reversing_now ? "on" : "off", start_fails, music_on ? "plays" : "does not play");
+}
+
+/* Off: about five seconds of power are left (the MCU cuts it then). The
+ * small thing first, which is "Resume music"'s note; then the log of the
+ * drive that is ending, kept like a fault's record (owner, 2026-12-03:
+ * "keep the session log at every ignition-off"), so that what went wrong
+ * on a drive can be read afterwards without anyone having marked it. */
+static void ignition_is(int on)
+{
+	if (ignition == on)
+		return;
+	ignition = on;
+	say("ignition %s", on ? "on" : "off: about five seconds of power left");
+	if (on)
+		return;
+	music_ignition_off();
+	say_standing("the drive ends");
+	io_drive_keep("the ignition went off");
+}
+
+static void music_tick(void)
+{
+	if (state != UP || target < 0 || target >= nphones) {	/* no session: nothing is judged, the note stands */
+		music_step = 0;
+		music_judge_ms = 0;
+		music_was = -1;
+		return;
+	}
+	if (music_step && now_ms() >= music_step_ms) {
+		if (music_on) {
+			say("music: it plays");
+			music_step = 0;
+		} else if (call_on || tel_on) {
+			say("music: a call is on: not asked for");
+			music_step = 0;
+		} else if (reversing_now && model.set[SET_REVERSING] == UI_REV_PAUSE) {
+			say("music: the car's parking view is on: asked for when it is over");
+			resume_after = 1;
+			music_step = 0;
+		} else {
+			say("music: play asked for (%d)", music_step);
+			cp_key(5);
+			music_step = music_step == 1 ? 2 : 0;
+			music_step_ms = now_ms() + MUSIC_PLAY_AGAIN_MS;
+		}
+	}
+	if (music_step)	/* not judged while we are starting it */
+		return;
+	int playing = music_on || resume_after;
+
+	if (playing != music_was) {
+		music_was = playing;
+		music_judge_ms = now_ms() + MUSIC_SETTLE_MS;
+	}
+	if (music_judge_ms && now_ms() >= music_judge_ms) {
+		music_judge_ms = 0;
+		music_note(target, playing);
+	}
 }
 
 /* The first start of this software on a unit takes the MCU's own values as
@@ -1900,6 +2150,7 @@ static void link_status(int type, int status)
 			start_fails = 0;
 			watching = 0;
 			failed_until_ms = 0;
+			music_session();
 			if (target >= 0 && target < nphones)
 				set_unreachable(phones[target].addr, 0);
 			/* Bluetooth off while CarPlay runs, as stock: no phone on
@@ -2703,6 +2954,14 @@ static void on_event(enum ui_event ev, int arg, int value)
 		say("reboot asked for");
 		io_reboot();
 		break;
+	case UI_EV_KEEP_LOG:
+		/* Something has just gone wrong for the driver, of a kind the unit
+		 * keeps no record of by itself: how things stand, for the reader,
+		 * and the log so far across power-off. */
+		say_standing("the driver asks for this session's log to be kept");
+		io_session_keep("the driver asked");
+		model.log_note = "Kept";
+		break;
 	case UI_EV_NAME:
 		rename_unit(ui_nav_entered());
 		model_update();	/* the navigation draws the list again after this */
@@ -2873,6 +3132,7 @@ static void settings_start(void)
 	d->used = 1;
 	d->set[SET_CONNECT_AT_IGNITION] = config("CONNECT_AT_IGNITION", 1, 0, 1);
 	d->set[SET_WHEEL_UP_NEXT] = 1;	/* owner, 2026-12-01: up is the next track (the car's own way is the other) */
+	d->set[SET_RESUME_MUSIC] = 1;	/* owner, 2026-12-03 */
 	d->set[SET_BRIGHTNESS] = 60;	/* the start frame's 61 3c */
 	d->set[SET_EFFECTS] = config("VISUAL_EFFECTS", 1, 0, 1);	/* Full: the unit holds it (measured and seen, 2026-11-23) */
 	d->set[SET_SOUNDS] = 1;	/* "Actions": everything but the per-detent tick */
@@ -2891,6 +3151,9 @@ static void settings_start(void)
 	if (bench || io_state_kept())
 		model.name_off = model.forget_off = model.profile_off = 0;
 	model.can_update = io_state_kept();	/* an update is kept on the state partition */
+	model.can_keep_log = io_state_kept();	/* and so is a log the driver asks for */
+	model.set_off[SET_RESUME_MUSIC] = !io_state_kept();	/* and what played, for "Resume music" */
+	music_load();
 	int dev = io_dev_state();	/* the system's own word: it starts the server itself at boot */
 
 	model.can_develop = dev & 1;
@@ -3054,6 +3317,7 @@ void core_tick(void)
 	bt_mark_tick();
 	update_tick();
 	app_confirm_tick();
+	music_tick();
 	audio_tick();
 	if (reveal_at_ms && now_ms() >= reveal_at_ms &&
 	    (reveal_frames < 0 || io_vdec_frames() >= reveal_frames || now_ms() >= reveal_limit_ms)) {

@@ -145,8 +145,14 @@ static void place(int focus, int travel)
 	 * row's child and travels with it. */
 	ui_move(row, VIEW_PAD_X - RING_OUT - page * PAGE_W, VIEW_PAD_Y - RING_OUT, travel ? T_DUR_SCREEN : 0);
 	if (focus >= 0) {
+		/* From the cog the ring appears on its tile: it was nowhere while
+		 * the cog had the knob (and stood at the row's far end on a Home
+		 * just drawn: with the cog on the right it then swept in over
+		 * every tile from the left; the car, 2026-12-02). */
+		int from_cog = lv_obj_has_flag(ring, LV_OBJ_FLAG_HIDDEN);
+
 		lv_obj_remove_flag(ring, LV_OBJ_FLAG_HIDDEN);
-		ui_move(ring, tile_x(focus), 0, travel ? T_DUR_STEP : 0);
+		ui_move(ring, tile_x(focus), 0, travel && !from_cog ? T_DUR_STEP : 0);
 	} else {
 		lv_obj_add_flag(ring, LV_OBJ_FLAG_HIDDEN);	/* the knob is on the cog */
 	}
@@ -218,8 +224,25 @@ void ui_home_show(const struct ui_home *h, void (*tap)(int tile))
 	lv_obj_set_style_pad_column(dots, 12, 0);
 	lv_obj_align(dots, LV_ALIGN_TOP_MID, row_x + ROW_W / 2 - T_SCREEN_W / 2, UI_COG_Y + UI_COG / 2 - 4);	/* under the row's middle, level with the cog */
 
-	shown_page = 0;
+	/* With the knob on the cog, the page of the tile next to the cog: the
+	 * first, or the last with the cog on the right. */
+	shown_page = rhd ? (tiles - 1) / UI_TILES_PER_PAGE : 0;
 	place(h->focus, 0);
+}
+
+int ui_home_ring(void)
+{
+	if (!ring || lv_obj_has_flag(ring, LV_OBJ_FLAG_HIDDEN))
+		return -1;
+	for (int i = 0; i < tiles; i++)
+		if (lv_obj_get_style_x(ring, LV_PART_MAIN) == tile_x(i))	/* where it was put, laid out or not yet */
+			return i;
+	return -2;
+}
+
+int ui_home_page(void)
+{
+	return shown_page;
 }
 
 void ui_home_focus(int focus)

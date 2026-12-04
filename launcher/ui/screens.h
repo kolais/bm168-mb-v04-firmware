@@ -109,6 +109,8 @@ void ui_home_show(const struct ui_home *h, void (*tap)(int tile));
 void ui_home_focus(int focus);
 void ui_home_bump(int right);	/* nothing further that way */
 void ui_home_ack(void);		/* the ring answers a push */
+int ui_home_ring(void);		/* for the tests: the tile the ring stands on now; -1 none (the cog has the knob), -2 on its way */
+int ui_home_page(void);		/* and the page of tiles that shows */
 
 /* ---- Waiting: a spinner and one line ---- */
 

@@ -273,6 +273,37 @@ void io_connect_failed(const char *what)
 	rec("connect record %s", what);
 }
 
+void io_session_keep(const char *what)
+{
+	rec("session record %s", what);
+}
+
+void io_drive_keep(const char *what)
+{
+	rec("drive record %s", what);
+}
+
+static char note_text[200];	/* the one note there is (which phones had music playing), as a scenario's unit kept it */
+
+void io_note_put(const char *name, const char *text)
+{
+	char flat[200];
+
+	snprintf(note_text, sizeof(note_text), "%s", text);
+	snprintf(flat, sizeof(flat), "%s", text);
+	for (char *c = flat; *c; c++)
+		if (*c == '\n')
+			*c = c[1] ? ',' : 0;
+	rec("note %s %s", name, *flat ? flat : "(empty)");
+}
+
+int io_note_get(const char *name, char *buf, int n)
+{
+	(void)name;
+	snprintf(buf, n, "%s", note_text);
+	return (int)strlen(buf);
+}
+
 static int dev_state;	/* a scenario's image: 1 built with a developer's key, +2 access is on */
 
 int io_dev_state(void)
@@ -1401,12 +1432,294 @@ static void s_carplay_before_ignition_reversing(void)
 	NOT("mcu 4c 00 00");
 	mcu_ignition_off = 0;
 	PARKING(0);
-	run(1500);
-	NOT("mcu 4c 00 00");	/* the picture is where the MCU has it: its next word tells */
+	THEN("mcu 4c 00 00");	/* at once */
+	run(1100);
+	THEN("mcu 04 02");
+}
+
+/* Pulling out in reverse as CarPlay comes up: the MCU gives the picture to
+ * nobody while the car shows its parking view (a touch and its own long
+ * MENU do nothing either), and that view can last a minute. Half a minute
+ * of it is kept as a fault's record, once; when the view is over the
+ * picture is asked for at once. */
+static void s_carplay_into_parking_view(void)
+{
+	start_up();
+	profile(0x11);
+	run(3000);
+	PARKING(1);
+	mcu_ignition_off = 1;	/* (the same deafness, for another reason) */
+	phone_answers("Phone one", "AA:BB:CC:DD:EE:01");
+	cp(3);
+	cp(62);
+	THEN("mcu 4c 00 00");	/* dropped */
+	cp(4);
+	run(900);
+	frames_decode();
+	for (int k = 0; k < 10; k++) {
+		mcu(0xDE, 2, 0x00, 0x01);	/* the MCU's word every 3 s: the car's picture */
+		run(3000);
+	}
+	NOT("mcu 4c 00 00");	/* not asked into the view */
+	NOT("fault CarPlay is up and the MCU has not given the unit's picture for 30 s (parking view on)");
 	mcu(0xDE, 2, 0x00, 0x01);
+	THEN("fault CarPlay is up and the MCU has not given the unit's picture for 30 s (parking view on)");
+	for (int k = 0; k < 12; k++) {
+		run(3000);
+		mcu(0xDE, 2, 0x00, 0x01);
+	}
+	NOT("fault CarPlay is up and the MCU has not given the unit's picture for 66 s (parking view on)");	/* once */
+	mcu_ignition_off = 0;
+	PARKING(0);
 	THEN("mcu 4c 00 00");
 	run(1100);
 	THEN("mcu 04 02");
+}
+
+#define IGNITION(on) mcu(0x8A, 1, on)	/* the MCU's word of it: off, about five seconds before the power goes */
+
+/* Which phone's music plays is noted three seconds behind what the session
+ * says, and written down when the ignition goes off, as things stand then:
+ * a drive writes once at most, and nothing if the note reads so already. A
+ * session that ends is not a pause. */
+static void s_music_noted(void)
+{
+	drive_with_profile();	/* the MCU has spoken of the picture: the ignition is on */
+	cursor = n_did;
+	cp(39);	/* music */
+	run(10000);
+	cp(40);	/* a pause by hand, and on again */
+	run(10000);
+	cp(39);
+	run(10000);
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* nothing is written while the car runs */
+	NOT("note music-playing (empty)");
+	IGNITION(0);
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+	mcu(0xD0, 3, 'C', 'Q', '0');	/* (the car's own word of the same) */
+	IGNITION(0);	/* the MCU says it again as it cuts the power */
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* once */
+
+	/* (the power stays, for the test) the next ignition: paused by hand a second before it goes */
+	IGNITION(1);
+	run(5000);
+	cp(40);
+	run(1000);
+	mcu(0xD0, 3, 'C', 'Q', '0');	/* the car's word comes first */
+	THEN("note music-playing (empty)");	/* as things stand at that moment, not three seconds behind */
+	IGNITION(0);
+	NOT("note music-playing (empty)");
+
+	/* and a drive that ends as it began writes nothing */
+	IGNITION(1);
+	run(5000);
+	cp(39);
+	run(5000);
+	cp(40);
+	run(5000);
+	IGNITION(0);
+	NOT("note music-playing AA:BB:CC:DD:EE:01");
+	NOT("note music-playing (empty)");
+}
+
+/* Every drive's log is kept when the ignition goes off (the MCU says so about
+ * five seconds before it cuts the power): after "Resume music"'s note, which
+ * is the smaller, and once for one ignition-off however often it is said. */
+static void s_drive_log(void)
+{
+	drive_with_profile();
+	cp(39);
+	run(10000);
+	cursor = n_did;
+	mcu(0xD0, 3, 'C', 'Q', '0');	/* the car's own word of it comes first */
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+	THEN("drive record the ignition went off");
+	IGNITION(0);	/* the MCU's, 0.2 s later, and again as it cuts the power */
+	run(5000);
+	IGNITION(0);
+	NOT("drive record the ignition went off");
+	IGNITION(1);	/* (the power stays, for the test) the next drive ends: its log too */
+	run(60000);
+	IGNITION(0);
+	THEN("drive record the ignition went off");
+	cursor = 0;
+	NOT("session record the driver asked");
+}
+
+/* The phone leaves with the ignition on and comes back: what played is known
+ * without having been written, and is started again. A session's end, its
+ * music stopping first, is not a pause. */
+static void s_music_phone_back(void)
+{
+	drive_with_profile();
+	cp(39);
+	run(10000);
+	cp(40);	/* the phone ends the session, its music first */
+	run(1000);
+	cp(8);
+	run(3000);
+	cursor = n_did;
+	bt("IS1");
+	run(3000);
+	phone_answers("Phone one", "AA:BB:CC:DD:EE:01");
+	cp(3);
+	cp(62);
+	cp(4);
+	run(3100);
+	THEN("cp requestKeyValue 5");
+	cursor = 0;
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* the ignition never went */
+	IGNITION(0);
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+}
+
+/* The ignition not known to be on (the unit is up whenever the car is awake,
+ * and a car that falls asleep says nothing): written as it changes, three
+ * seconds behind; a track's change writes nothing. */
+static void s_music_noted_car_awake(void)
+{
+	mcu_ignition_off = 1;
+	drive_with_profile();
+	cursor = n_did;
+	run(5000);
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* nothing plays, and nothing was noted: nothing to write */
+	NOT("note music-playing (empty)");
+	cp(39);	/* music */
+	run(2900);
+	NOT("note music-playing AA:BB:CC:DD:EE:01");
+	run(200);
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+	cp(40);	/* the next track: off and on within the three seconds */
+	run(1000);
+	cp(39);
+	run(6000);
+	NOT("note music-playing (empty)");
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* as it was: not written again */
+	cp(40);	/* the driver's pause */
+	run(3100);
+	THEN("note music-playing (empty)");
+	cp(39);
+	run(3100);
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+	cp(40);	/* the phone ends the session, its music first */
+	run(1000);
+	cp(8);
+	run(20000);
+	NOT("note music-playing (empty)");	/* not a pause: it played when the session ended */
+}
+
+/* "Music when reversing: Pause" stops the music for the parking view: that
+ * counts as playing, also when the ignition goes during the view. */
+static void s_music_noted_reversing(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 reversing 1 reversing-volume 21\n");
+	drive_with_profile();
+	cp(39);
+	run(3100);
+	PARKING(1);
+	THEN("cp requestKeyValue 6");
+	cp(40);
+	run(20000);
+	IGNITION(0);	/* parked in reverse, and switched off in the view */
+	THEN("note music-playing AA:BB:CC:DD:EE:01");
+}
+
+/* The phone's music played when it was last here: once its session is up
+ * again, play is asked for; and once more if nothing plays; music that
+ * does not come is not asked for next time. */
+static void s_music_resumed(void)
+{
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:01\n");
+	drive_with_profile();	/* 1.6 s into the session */
+	cursor = n_did;
+	run(1000);
+	NOT("cp requestKeyValue 5");
+	run(600);
+	THEN("cp requestKeyValue 5");	/* three seconds after it came up */
+	cp(39);
+	run(15000);
+	NOT("cp requestKeyValue 5");	/* it plays: not asked again */
+	NOT("note music-playing (empty)");
+	NOT("note music-playing AA:BB:CC:DD:EE:01");	/* and the note reads so already */
+}
+
+static void s_music_not_coming(void)
+{
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:01\n");
+	drive_with_profile();
+	cursor = n_did;
+	run(1600);
+	THEN("cp requestKeyValue 5");
+	run(4700);
+	NOT("cp requestKeyValue 5");
+	run(200);
+	THEN("cp requestKeyValue 5");	/* five seconds on, once more */
+	run(30000);
+	NOT("cp requestKeyValue 5");
+	IGNITION(0);
+	THEN("note music-playing (empty)");	/* nothing came: not asked for at the next session */
+}
+
+/* Not for another phone, not with "Resume music" off, not into a call; and
+ * into a parking view that pauses, only when the view is over. */
+static void s_music_resume_not(void)
+{
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:02\n");	/* the other phone's */
+	drive_with_profile();
+	run(20000);
+	cursor = 0;
+	NOT("cp requestKeyValue 5");
+}
+
+static void s_music_resume_off(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 resume-music 0\n");
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:01\n");
+	drive_with_profile();
+	CHECK(model()->set[SET_RESUME_MUSIC] == 0);
+	run(20000);
+	cursor = 0;
+	NOT("cp requestKeyValue 5");
+}
+
+static void s_music_resume_call(void)
+{
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:01\n");
+	drive_with_profile();
+	cp(12);	/* a call comes in as the session comes up */
+	run(20000);
+	cursor = 0;
+	NOT("cp requestKeyValue 5");
+}
+
+static void s_music_resume_parking(void)
+{
+	put("/data/autotop-settings", "seen 1\np0 media 30 reversing 1 reversing-volume 21\n");
+	snprintf(note_text, sizeof(note_text), "AA:BB:CC:DD:EE:01\n");
+	drive_with_profile();
+	PARKING(1);
+	run(20000);
+	cursor = 0;
+	NOT("cp requestKeyValue 5");
+	NOT("note music-playing (empty)");	/* still to be played: it stays noted */
+	PARKING(0);
+	THEN("cp requestKeyValue 5");
+}
+
+/* "Keep this session's log" (System): for the driver to whom something has
+ * just gone wrong. The log so far is kept across power-off, and the row
+ * says so. */
+static void s_keep_log(void)
+{
+	state_kept = 1;
+	nobody_drives();
+	CHECK(model()->can_keep_log && !model()->log_note);
+	knobs("rrr" "pw" "rrr" "pw");	/* the cog, Settings, System */
+	CHECK(same(screen(), "list System"));
+	knobs("r" "p");
+	THEN("session record the driver asked");
+	CHECK(same(model()->log_note, "Kept") && same(screen(), "list System"));
+	CHECK(same(st().list->rows[1].label, "Keep this session's log") && same(st().list->rows[1].value, "Kept"));
 }
 
 /* A report that was on its way when the picture was asked for does not start
@@ -2559,6 +2872,19 @@ static const struct {
 	{ "carplay-before-ignition", s_carplay_before_ignition, "11:1 00:2 aa:0", NULL },
 	{ "carplay-before-ignition-reversing", s_carplay_before_ignition_reversing, "11:1 00:2 aa:0", NULL },
 	{ "picture-asked-again", s_picture_asked_again, "11:1 00:2 aa:0", NULL },
+	{ "carplay-into-parking-view", s_carplay_into_parking_view, "11:1 00:2 aa:0", NULL },
+	{ "keep-log", s_keep_log, "11:1 00:2 aa:0", NULL },
+	{ "music-noted", s_music_noted, "11:1 00:2 aa:0", NULL },
+	{ "drive-log", s_drive_log, "11:1 00:2 aa:0", NULL },
+	{ "music-phone-back", s_music_phone_back, "11:1 00:2 aa:0", NULL },
+	{ "music-noted-car-awake", s_music_noted_car_awake, "11:1 00:2 aa:0", NULL },
+	{ "music-noted-reversing", s_music_noted_reversing, "11:1 00:2 aa:0", NULL },
+	{ "music-resumed", s_music_resumed, "11:1 00:2 aa:0", NULL },
+	{ "music-not-coming", s_music_not_coming, "11:1 00:2 aa:0", NULL },
+	{ "music-resume-not", s_music_resume_not, "11:1 00:2 aa:0", NULL },
+	{ "music-resume-off", s_music_resume_off, "11:1 00:2 aa:0", NULL },
+	{ "music-resume-call", s_music_resume_call, "11:1 00:2 aa:0", NULL },
+	{ "music-resume-parking", s_music_resume_parking, "11:1 00:2 aa:0", NULL },
 	{ "car-icon", s_car_icon, "11:1 00:2 aa:0", NULL },
 	{ "menu", s_menu, "11:1 00:2 aa:0", NULL },
 	{ "knob", s_knob, "11:1 00:2 aa:0", NULL },

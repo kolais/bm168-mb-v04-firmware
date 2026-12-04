@@ -65,6 +65,7 @@ void sample_reset(enum sample_set which)
 	sample.set[SET_CONNECT_AT_IGNITION] = 1;
 	sample.set[SET_OFFER_OTHER_PHONE] = 1;
 	sample.set[SET_WHEEL_UP_NEXT] = 1;
+	sample.set[SET_RESUME_MUSIC] = 1;
 	sample.set[SET_BRIGHTNESS] = 70;
 	sample.set[SET_VOLUME_MEDIA] = 30;
 	sample.set[SET_VOLUME_CALL] = 30;
@@ -78,6 +79,7 @@ void sample_reset(enum sample_set which)
 	sample.processor = "ARK1668";
 	sample.panel = "1280 \xC3\x97 480";
 	sample.can_update = 1;
+	sample.can_keep_log = 1;
 	sample_logged = 0;
 }
 

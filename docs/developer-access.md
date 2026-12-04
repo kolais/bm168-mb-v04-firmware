@@ -102,6 +102,27 @@ gave out. In the launcher's log every CarPlay start and every failed one
 says how many are on the access point: 0 after a failed start means the
 phone never joined the Wi-Fi.
 
+A fault record is also kept, once in a run, when CarPlay has the screen
+and the MCU has shown another picture than the unit's for half a minute
+(it says whether the car's parking view was on, during which the MCU gives
+the picture to nobody). And the driver can keep one by hand: System, "Keep
+this session's log" writes `session-NNNN.txt`, the newest three, with the
+first 150 lines of the launcher's log and the last 350.
+
+Every drive leaves its log too: when the MCU says the ignition has gone
+off, about five seconds before it cuts the unit's power, the launcher
+writes `drive-NNNN.txt`, the newest three, with the first 200 lines of
+its log and the last 250, at most 48 KB. A car that falls asleep with the
+ignition never on gives no such notice, and that run leaves none.
+
+Small facts the launcher must know again at the next start are single
+files under `/mnt/state/autotop/notes/` (`/opt/autotop/bin/state-note`):
+so far `music-playing`, the phones whose music played when their last
+session ended, by Bluetooth address, for "Resume music". It is written
+when the ignition goes off (the MCU says so about five seconds before it
+cuts the unit's power), once a drive at most and only if it has changed;
+while the ignition is not known to be on, as it changes.
+
 ## A state partition that repairs itself
 
 `/opt/autotop/state-mount` (called by `init-b`) arms the driver's window,

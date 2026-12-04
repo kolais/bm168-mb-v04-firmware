@@ -107,6 +107,12 @@ drive). An MCU setting decides what else `04 02` does: on some cars the
 MCU then walks the head unit's menu to its AUX entry with made-up presses
 of the controller; on the car this was made on, nothing of the kind.
 
+When the ignition goes off the MCU says so (`D0 43 51 30`, then `8A 00`)
+and cuts the SoC's supply about five seconds later: time enough to write
+down a small thing, which the launcher does for "Resume music" (app
+version 18) and for the log of the drive that is ending (19). A car that falls asleep with the ignition never on gives no
+such notice.
+
 While the car's ignition is off the MCU drops a request for a picture
 (`4C 00 n`) and forgets it, and `04 02` likewise; the unit is up from the
 moment the car wakes, so a phone can be in CarPlay before that. The MCU

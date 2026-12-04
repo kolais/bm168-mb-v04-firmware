@@ -1,0 +1,46 @@
+#!/bin/sh
+# A small fact of the launcher's kept across power-off:
+#
+#   state-note NAME      the text on standard input, 1 KB at most
+#
+# What the launcher has to know again at the next start and learns at a
+# moment of its own (which phone's music was playing), as one small file on
+# the state partition: /mnt/state/autotop/notes/NAME. The state archive
+# (state-save) is for what the driver changes by hand: it is thirty times the
+# size and takes seconds, and the unit's power is gone five seconds after the
+# ignition.
+#
+# Nothing is written if the note already reads so. Exit 0 kept (or as it
+# was), 1 not (a line says why), 2 misuse.
+B=${B:-/bin/busybox}
+STATE=${STATE:-/mnt/state}
+D=$STATE/autotop/notes
+T=${T:-/tmp}
+say() { echo "state-note: $*"; }
+
+case "${1:-}" in '' | *[!a-z-]*) say 'usage: state-note NAME (small letters and dashes), the text on standard input'; exit 2 ;; esac
+new=$T/state-note.$$
+$B head -c 1024 > $new
+[ -n "${STATE_NOTE_TEST:-}" ] || $B grep -q " $STATE ubifs " /proc/mounts || { $B rm -f $new; say 'no state partition'; exit 1; }
+# (this busybox has no cmp; the x keeps the line ends at the end in the comparison)
+[ -f $D/$1 ] && [ "$($B cat $new; echo x)" = "$($B cat $D/$1; echo x)" ] && { $B rm -f $new; say 'as it was'; exit 0; }
+
+# The partition is read-only except while one of us writes (the same lock as state-save).
+if [ -z "${STATE_NOTE_TEST:-}" ]; then
+    n=0
+    until $B mkdir /tmp/state-save.lock 2> /dev/null; do
+        n=$((n + 1))
+        [ $n -gt 20 ] && { $B rm -f $new; say 'the state partition is busy'; exit 1; }
+        $B sleep 1
+    done
+    $B mount -o remount,rw $STATE || { $B rmdir /tmp/state-save.lock; $B rm -f $new; say 'remount failed'; exit 1; }
+fi
+$B mkdir -p $D && $B cp $new $D/$1.new && $B mv $D/$1.new $D/$1
+rc=$?
+if [ -z "${STATE_NOTE_TEST:-}" ]; then
+    $B sync
+    $B mount -o remount,ro $STATE
+    $B rmdir /tmp/state-save.lock
+fi
+$B rm -f $new
+[ $rc = 0 ] && say "kept ($1)" || { say 'not written'; exit 1; }

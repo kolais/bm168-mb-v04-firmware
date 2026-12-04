@@ -30,6 +30,7 @@ enum ui_setting {
 	SET_EQ_PRESET,			/* 0-3 the named ones, UI_EQ_CUSTOM the driver's own */
 	SET_BASS, SET_MID, SET_TREBLE,	/* -12..+12: the MCU's steps either side of flat (in this order) */
 	SET_DEVELOPER,			/* a shell over the unit's Wi-Fi: 0 off, 1 on */
+	SET_RESUME_MUSIC,		/* music that played when a phone's last session ended is started again: 0 off, 1 on */
 	SET_COUNT
 };
 
@@ -50,6 +51,7 @@ enum ui_event {
 	UI_EV_SWITCH,		/* the banner's pill: arg = the phone to switch to */
 	UI_EV_UPDATE,		/* "Start" on the software update's page: begin, and show ui_nav_receive */
 	UI_EV_SOUND,		/* arg = enum ui_sound, already filtered by the "Launcher sounds" level */
+	UI_EV_KEEP_LOG,		/* "Keep this session's log": keep it across power-off, and say so in log_note */
 };
 typedef void (*ui_event_cb)(enum ui_event ev, int arg, int value);
 
@@ -74,6 +76,8 @@ struct ui_model {
 	const char *kernel, *processor, *panel;
 	int can_update;		/* "Software update" may be started: there is an updater, and the car stands still */
 	int can_develop;	/* the image was built with a developer's key: System has "Developer access" */
+	int can_keep_log;	/* there is a place that outlasts power-off: "Keep this session's log" works */
+	const char *log_note;	/* that row's word once it has been used in this run ("Kept"), or NULL */
 };
 
 /* After ui_frame_init(). The launcher starts unseen (ui_nav_hide()). */

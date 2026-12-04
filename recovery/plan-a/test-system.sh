@@ -157,6 +157,55 @@ want 'less than a minute ago' 'a second within the minute is not kept'; wantrc 1
 now=1; k=0; while [ $k -lt 10 ]; do cs "number $k"; k=$((k + 1)); done
 ok '[ "$(ls $F/state/autotop/faults | grep -c "^connect-")" -eq 8 ] && [ "$(ls $F/state/autotop/faults | grep -c "^fault-")" -eq 5 ]' 'the newest eight, and the faults are all still there'
 ok '[ -f $F/state/autotop/faults/connect-0011.txt ] && [ ! -f $F/state/autotop/faults/connect-0003.txt ] && [ -f $F/state/autotop/faults/connect-0004.txt ]' 'numbered on, the oldest gone'
+# the driver asks for the session's log: the start of it and the end
+i=0; while [ $i -lt 900 ]; do echo "entry $i of the drive"; i=$((i + 1)); done > $F/tmp/launcherd.log
+ss() { FAULT_SAVE_NOW=$now FAULT_KIND=session R=$F/stock FAULT_SAVE_TEST=1 STATE=$F/state T=$F/tmp $SH $P/fault-save "$@" > $T/out 2>&1; rc=$?; }
+now=
+ss the driver asked
+want 'kept as session-0001.txt' 'a session record'; wantrc 0 'a session record'
+S1=$F/state/autotop/faults/session-0001.txt
+ok 'head -n 1 $S1 | grep -q "^session: the driver asked$"' 'it says what happened'
+ok 'grep -q "^entry 0 of the drive$" $S1 && grep -q "^entry 149 of the drive$" $S1 && ! grep -q "^entry 150 of the drive$" $S1' 'the first 150 lines of the log'
+ok 'grep -q "^entry 550 of the drive$" $S1 && grep -q "^entry 899 of the drive$" $S1 && ! grep -q "^entry 549 of the drive$" $S1' 'and the last 350'
+ok 'grep -q "(400 lines left out)" $S1' 'with a word on what is not there'
+i=0; while [ $i -lt 300 ]; do echo "entry $i of the drive"; i=$((i + 1)); done > $F/tmp/launcherd.log
+now=1; ss again; ss again; ss again
+ok '[ "$(ls $F/state/autotop/faults | grep -c "^session-")" -eq 3 ] && [ ! -f $S1 ]' 'the newest three'
+ok 'grep -c "^entry 0 of the drive$" $F/state/autotop/faults/session-0004.txt | grep -qx 1 && ! grep -q "left out" $F/state/autotop/faults/session-0004.txt' 'a short log goes in whole, once'
+ok '[ "$(ls $F/state/autotop/faults | grep -c "^connect-")" -eq 8 ] && [ "$(ls $F/state/autotop/faults | grep -c "^fault-")" -eq 5 ]' 'the other kinds untouched'
+# every drive's log, when the ignition goes off
+i=0; while [ $i -lt 900 ]; do echo "entry $i of the drive"; i=$((i + 1)); done > $F/tmp/launcherd.log
+ds() { FAULT_SAVE_NOW=$now FAULT_KIND=drive R=$F/stock FAULT_SAVE_TEST=1 STATE=$F/state T=$F/tmp $SH $P/fault-save "$@" > $T/out 2>&1; rc=$?; }
+now=
+ds the ignition went off
+want 'kept as drive-0001.txt' 'a drive record'; wantrc 0 'a drive record'
+D1=$F/state/autotop/faults/drive-0001.txt
+ok 'head -n 1 $D1 | grep -q "^drive: the ignition went off$"' 'it says what happened'
+ok 'grep -q "^entry 199 of the drive$" $D1 && ! grep -q "^entry 200 of the drive$" $D1 && grep -q "^entry 650 of the drive$" $D1 && ! grep -q "^entry 649 of the drive$" $D1' 'the first 200 lines and the last 250'
+ok '[ "$(wc -c < $D1)" -le 48000 ]' 'within its size'
+ds again
+want 'less than a minute ago' 'the ignition off and on and off within the minute keeps one'; wantrc 1 'a second drive record within the minute'
+now=1; ds again; ds again; ds again
+ok '[ "$(ls $F/state/autotop/faults | grep -c "^drive-")" -eq 3 ] && [ ! -f $D1 ]' 'the newest three'
+ok '[ "$(ls $F/state/autotop/faults | grep -c "^session-")" -eq 3 ] && [ "$(ls $F/state/autotop/faults | grep -c "^connect-")" -eq 8 ] && [ "$(ls $F/state/autotop/faults | grep -c "^fault-")" -eq 5 ]' 'the other kinds untouched'
+
+# ---- state-note: a small fact kept across power-off ----
+N=$T/note; mkdir -p $N/tmp $N/state
+sn() { STATE_NOTE_TEST=1 STATE=$N/state T=$N/tmp $SH $P/state-note "$@" < $N/in > $T/out 2>&1; rc=$?; }
+printf 'AA:BB:CC:DD:EE:01\nAA:BB:CC:DD:EE:02\n' > $N/in; sn music-playing
+want 'kept (music-playing)' 'a note is kept'; wantrc 0 'a note'
+ok 'cmp -s $N/in $N/state/autotop/notes/music-playing' 'as it was given'
+sn music-playing
+want 'as it was' 'the same again writes nothing'; wantrc 0 'the same again'
+: > $N/in; sn music-playing
+want 'kept (music-playing)' 'an empty note is a note'; wantrc 0 'an empty note'
+ok '[ -f $N/state/autotop/notes/music-playing ] && [ ! -s $N/state/autotop/notes/music-playing ]' 'and reads empty'
+head -c 3000 /dev/zero | tr '\0' 'x' > $N/in; sn music-playing
+ok '[ "$(wc -c < $N/state/autotop/notes/music-playing)" -eq 1024 ]' 'a kilobyte at most'
+echo x > $N/in
+sn ../etc/passwd;  wantrc 2 'a name that is a path'
+sn;                wantrc 2 'no name'
+ok '[ -z "$(ls $N/state/autotop/notes | grep -v "^music-playing$")" ] && [ -z "$(ls $N/tmp)" ]' 'nothing else written, nothing left behind'
 
 # ---- the access point's name before hostapd starts (plana-up.sh) ----
 A=$T/ap; mkdir -p $A

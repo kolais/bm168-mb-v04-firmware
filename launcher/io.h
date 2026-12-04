@@ -44,6 +44,13 @@ void io_fault(const char *what);		/* keep a short record of a fault across power
 					 * does not wait */
 void io_connect_failed(const char *what);	/* the same for a phone the unit gave up on: records of their own, so
 					 * that neither kind pushes the other out */
+/* A small fact kept across power-off (recovery/plan-a/state-note): a name of small letters and dashes, a text
+ * of a few lines. Writing does not wait, and writes nothing if the note reads so already. */
+void io_note_put(const char *name, const char *text);
+int io_note_get(const char *name, char *buf, int n);	/* its length; 0 there is none */
+void io_session_keep(const char *what);
+void io_drive_keep(const char *what);	/* the same at every ignition-off: the log of the drive that is ending */	/* the same when the driver asks for it: the start of this session's log
+					 * and its end */
 int io_dev_state(void);			/* developer access (recovery/plan-a/dev-access): 1 the image has a key for it, +2 it is on */
 void io_dev_access(int on);		/* switch it, now and for the starts to come; does not wait. While it is on,
 					 * io_rotate_ap() gives the same passphrase every time: one made when it

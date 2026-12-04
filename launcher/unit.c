@@ -622,6 +622,42 @@ void io_connect_failed(const char *what)
 	fault_keep("connect", what);
 }
 
+void io_session_keep(const char *what)
+{
+	fault_keep("session", what);
+}
+
+void io_drive_keep(const char *what)
+{
+	fault_keep("drive", what);
+}
+
+/* ---- a small fact kept across power-off (recovery/plan-a/state-note) ---- */
+
+static void note_now(void)
+{
+	int rc = system("printf '%s' \"$NOTE_TEXT\" | /opt/autotop/bin/state-note \"$NOTE_NAME\" > /tmp/state-note.log 2>&1");
+
+	say("note %s %s (exit %d)", getenv("NOTE_NAME"), rc == 0 ? "kept" : "NOT kept", WIFEXITED(rc) ? WEXITSTATUS(rc) : -1);
+}
+
+void io_note_put(const char *name, const char *text)
+{
+	setenv("NOTE_NAME", name, 1);
+	setenv("NOTE_TEXT", text, 1);	/* words of our own; the shell does not read them as its own */
+	detached(note_now);
+}
+
+int io_note_get(const char *name, char *buf, int n)
+{
+	char path[96];
+	int got;
+
+	snprintf(path, sizeof(path), "/mnt/state/autotop/notes/%s", name);
+	got = read_file(path, buf, n);
+	return got > 0 ? got : 0;
+}
+
 /* What runs (recovery/plan-a/app-slot keeps the app's version in RAM: "a 11"
  * for a kept bundle, "builtin 10" for the image's own). */
 void io_about(struct io_about *a)

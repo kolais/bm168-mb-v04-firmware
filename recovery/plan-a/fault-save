@@ -21,6 +21,16 @@
 # addresses the access point gave out (the address server's lines: no names,
 # no hardware addresses), which tell whether anything joined it.
 #
+# FAULT_KIND=session (launcherd, when the driver chooses "Keep this session's
+# log" in System: something went wrong of a kind the unit keeps no record of
+# by itself) keeps session-NNNN.txt, the newest three: the start of the
+# launcher's log, where a drive's troubles usually begin, and its end.
+#
+# FAULT_KIND=drive (launcherd, when the MCU says the ignition has gone off,
+# about five seconds before it cuts the power) keeps drive-NNNN.txt, the
+# newest three: every drive's log in the same shape, so that a fault nobody
+# marked can still be read afterwards (owner, 2026-12-03).
+#
 # At most one record of a kind a minute, so that a fault that repeats cannot
 # wear the flash. Exit 0 kept, 1 not (a line says why).
 B=${B:-/bin/busybox}
@@ -28,8 +38,11 @@ STATE=${STATE:-/mnt/state}
 D=$STATE/autotop/faults
 T=${T:-/tmp}
 R=${R:-/mnt/stock}
-KIND=fault; KEEP=5; LINES=120; BYTES=28000
+KIND=fault; KEEP=5; LINES=120; BYTES=28000; MCU=30
 [ "${FAULT_KIND:-}" = connect ] && { KIND=connect; KEEP=8; LINES=260; BYTES=44000; }
+FIRST=0   # lines of the launcher's log from its start, before its last $LINES
+[ "${FAULT_KIND:-}" = session ] && { KIND=session; KEEP=3; FIRST=150; LINES=350; BYTES=80000; MCU=80; }
+[ "${FAULT_KIND:-}" = drive ] && { KIND=drive; KEEP=3; FIRST=200; LINES=250; BYTES=48000; MCU=40; }
 say() { echo "fault-save: $*"; }
 up() { $B cut -d. -f1 /proc/uptime 2> /dev/null || echo 0; }
 
@@ -43,8 +56,14 @@ new=$T/fault-save.$$
 {
     echo "$KIND: $*"
     echo "uptime $now s; app $(/opt/autotop/app-slot status 2> /dev/null | $B head -n 1)"
-    for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:$LINES mcu.log:30; do
+    for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:$LINES mcu.log:$MCU; do
         [ -f $T/${f%:*} ] || continue
+        all=$($B wc -l < $T/${f%:*})
+        if [ $FIRST -gt 0 ] && [ ${f%:*} = launcherd.log ] && [ $all -gt $((FIRST + LINES)) ]; then
+            echo "== ${f%:*} (first $FIRST lines)"
+            $B head -n $FIRST $T/${f%:*}
+            echo "== ${f%:*} ($((all - FIRST - LINES)) lines left out)"
+        fi
         echo "== ${f%:*} (last ${f#*:} lines)"
         $B tail -n ${f#*:} $T/${f%:*}
     done

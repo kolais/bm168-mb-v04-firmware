@@ -59,7 +59,7 @@ When a new screen is added, decide which row it belongs to first. A knob-led scr
 
 Moving around:
 
-- The knob moves the ring tile by tile. Crossing a page edge slides the row one whole page. Past the first tile, the ring goes to the cog; turning the other way past "Pair a phone" bumps. With right-hand drive the cog is on the right and the order mirrors, so the cog is always reached past the tile nearest to it.
+- The knob moves the ring tile by tile. Crossing a page edge slides the row one whole page. Past the first tile, the ring goes to the cog; turning the other way past "Pair a phone" bumps. With right-hand drive the cog is on the right and the order mirrors, so the cog is always reached past the tile nearest to it. From the cog the ring appears on that tile; it travels only from tile to tile. Home drawn with the knob on the cog (back out of Settings) shows the page of that tile.
 - When Home opens, the ring is on the connected phone; if none, on the active profile's phone; if none, on the last used phone; if none, on the first tile.
 - Touch: tap a tile to choose it; swipe the row sideways to change page; tap the cog for Settings.
 
@@ -91,10 +91,10 @@ Settings is a list of four groups; each opens a list. As in the car's own settin
 
 | Group | Rows |
 |---|---|
-| General | Name, Connect at ignition, Offer other phone in CarPlay, Paired phones, Steering wheel up |
+| General | Name, Connect at ignition, Offer other phone in CarPlay, Paired phones, Steering wheel up, Resume music |
 | Display | Brightness, Steering side, Visual effects |
 | Sound | Media volume, Call volume, Navigation volume, Music when reversing, Reversing volume, Equaliser (Preset, Bass, Mid, Treble), Launcher sounds, Launcher volume |
-| System | System info (App version, System version, Kernel, Processor, Panel, Software update), Developer access (only in an image built with a developer's key; Off unless switched on), Reboot |
+| System | System info (App version, System version, Kernel, Processor, Panel, Software update), Keep this session's log, Developer access (only in an image built with a developer's key; Off unless switched on), Reboot |
 
 Row kinds:
 
@@ -115,7 +115,7 @@ Row kinds:
 Settings are of two kinds (owner, 2026-11-30), and all of them are kept.
 
 - **The unit's**, the same whoever drives: Name, Steering side, Developer access, Offer other phone in CarPlay, the paired phones and their driver profiles.
-- **The driver's**, one set for each of the car's three profiles: Connect at ignition, Steering wheel up, Brightness, Visual effects, everything in Sound.
+- **The driver's**, one set for each of the car's three profiles: Connect at ignition, Steering wheel up, Resume music, Brightness, Visual effects, everything in Sound.
 
 The screens are the same for both kinds and say nothing about it: whose settings are on the screen is told by the profile in the status, and by that alone.
 
@@ -123,6 +123,10 @@ The screens are the same for both kinds and say nothing about it: whose settings
 - Until the car has named the driver, the settings of whoever drove last are in force, so nothing jumps a second after ignition. A unit that is never told the profile has one set.
 - A profile's first drive starts from the settings in force when nobody is named.
 - Guest starts from those every time, and what a guest changes lasts for the drive.
+
+### Resume music
+
+Music that was playing when a phone's CarPlay session ended starts again when that phone's next session comes up, however long the break: at the next ignition, or when the phone comes back to the car (owner, 2026-12-03, as newer cars do it). "Resume music" is On or Off; On is how the unit starts. Paused by the driver, it stays paused. Music the unit itself paused for the parking view counts as playing. Not started into a call; into a parking view that pauses, when the view is over. Off where the unit has no place to keep what played.
 
 ### Steering wheel up
 
@@ -141,6 +145,10 @@ In CarPlay the steering wheel's up and down change the track. "Steering wheel up
   - Setting a band by hand makes the preset "Custom", starting from where the bands stood. "Custom" is remembered beside the named ones: choosing it later brings the driver's own bands back.
   - A change is heard when the hand has rested for about a second, not at every detent (each change is a write of the MCU's flash).
 - **Launcher sounds** ("Off", "Actions", "All") and **Launcher volume**, an amount from 1 to 10 for the launcher's own sounds, three decibels a step, 5 being the level they were made at. It is live unless the sounds are off.
+
+### Keep this session's log
+
+For the driver to whom something has just gone wrong. The unit's log lives in memory and is gone when the ignition is switched off; a push on this row keeps the start of it and its end where they outlast that, for whoever looks into the fault later. The row then reads "Kept". It acts at once and asks nothing: it changes nothing the driver can see, and can be used again. The unit keeps the log of each of the last three drives by itself when the ignition goes off (the MCU gives about five seconds' notice); the row is for the moment itself, for a fourth drive back, and for a car that is awake without its ignition. Off where the unit has no place to keep it.
 
 ### System info
 

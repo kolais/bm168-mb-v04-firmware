@@ -123,7 +123,7 @@ by pushing it and turning. Every list ends in **Back**.
 
 Some settings are the unit's and the same for everybody: Name, Steering
 side, Offer other phone in CarPlay, Developer access, and the phones. The
-others are the driver's: Connect at ignition, Steering wheel up, Brightness,
+others are the driver's: Connect at ignition, Steering wheel up, Resume music, Brightness,
 Visual effects and everything in Sound are kept once for each of the car's
 driver profiles, and
 the profile shown at the top right says whose are on the screen. They change
@@ -141,6 +141,10 @@ is never known and there is one set. All settings are kept across power-off.
 - **Paired phones**: the list of phones; each opens its own list.
 - **Steering wheel up**: Next track or Previous track, in CarPlay; down is
   the other.
+- **Resume music**: On or Off. On, music that was playing when your phone's
+  CarPlay session ended starts again when its next session comes up: after
+  the next ignition, or when you come back to the car with the phone. If
+  you had paused it, it stays paused.
 
 ![Paired phones](manual/phones.png)
 ![One phone](manual/phone.png)
@@ -204,6 +208,12 @@ restarted; the label on the car's tile follows at the next connection.
 
 - **System info**: what runs (the app's version with its build time and
   commit, the system version, the kernel) and **Software update**.
+- **Keep this session's log**: when something has just gone wrong. What the
+  unit wrote down since it started is gone when the ignition is switched
+  off; this keeps it for whoever looks into the fault. The row then reads
+  "Kept". It changes nothing else. (The unit also keeps the log of each of
+  the last three drives by itself, when the ignition goes off; this row is
+  for the moment itself, and for a car that is awake without ignition.)
 - **Developer access**: only in an image built with a developer's key
   ([developer-access.md](developer-access.md)); Off unless switched on.
 - **Reboot**: asks first.

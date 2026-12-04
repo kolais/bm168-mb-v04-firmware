@@ -17,6 +17,7 @@ enum act {
 	ACT_CONNECT, ACT_DISCONNECT, ACT_PROFILE /* arg = profile */, ACT_FORGET, ACT_REBOOT,
 	ACT_PRESET,	/* arg = the equaliser's preset */
 	ACT_NAME,	/* opens text entry for the unit's name */
+	ACT_KEEP_LOG,	/* keeps this session's log across power-off */
 };
 
 static const char *const off_on[] = { "Off", "On", NULL };
@@ -59,6 +60,7 @@ static const struct {
 	[SET_MID] = { "Mid", NULL, -12, 12, 1, "" },
 	[SET_TREBLE] = { "Treble", NULL, -12, 12, 1, "" },
 	[SET_DEVELOPER] = { "Developer access", off_on, 0, 0, 0, NULL },
+	[SET_RESUME_MUSIC] = { "Resume music", off_on, 0, 0, 0, NULL },
 };
 
 static struct ui_model *m;
@@ -228,6 +230,7 @@ static void build(void)
 		add_setting(SET_OFFER_OTHER_PHONE);
 		add_open("Paired phones", PAGE_PHONES);
 		add_setting(SET_WHEEL_UP_NEXT);	/* after the phones: the rows above keep their places */
+		add_setting(SET_RESUME_MUSIC);
 		break;
 	}
 	case PAGE_PHONES:
@@ -309,6 +312,10 @@ static void build(void)
 	case PAGE_SYSTEM:
 		list.title = "System";
 		add_open("System info", PAGE_INFO);
+		/* For the driver to whom something has just gone wrong: what the
+		 * unit wrote down since it started is gone at power-off otherwise. */
+		add("Keep this session's log", ACT_KEEP_LOG, 0)->value = m->log_note;
+		rows[list.n - 1].disabled = !m->can_keep_log;
 		if (m->can_develop)	/* otherwise there is nothing to switch on: no row */
 			add_setting(SET_DEVELOPER);
 		add_open("Reboot", PAGE_REBOOT);
@@ -769,6 +776,11 @@ static void list_push(int by_touch)
 	case ACT_REBOOT:
 		sound(SND_SELECT);
 		tell(UI_EV_REBOOT, 0, 0);
+		break;
+	case ACT_KEEP_LOG:
+		sound(SND_SELECT);
+		tell(UI_EV_KEEP_LOG, 0, 0);	/* the row's word changes: the list is shown again */
+		ui_list_ack(&list);
 		break;
 	case ACT_NAME:
 		sound(SND_SELECT);

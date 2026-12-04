@@ -131,6 +131,45 @@ static void home_right(void)
 	CHECK(st().focus == 5);
 	keys("rp");
 	CHECK(st().page == PAGE_SETTINGS);
+	/* Back out of Settings the knob is on the cog, over the page of the tile
+	 * next to it. */
+	keys("b");
+	CHECK(st().page == PAGE_HOME && st().focus == UI_FOCUS_COG && ui_home_ring() == -1);
+	CHECK(ui_home_page() == 1);	/* six tiles: "Pair a phone" is on the second page */
+	keys("l");
+	CHECK(st().focus == 5 && ui_home_ring() == 5 && ui_home_page() == 1);
+}
+
+/* With the effects on, the ring travels from tile to tile; from the cog it
+ * appears on the tile next to the cog, on a Home just drawn too (it swept
+ * in over every tile from the far end, with the cog on the right). */
+static void home_ring_from_cog(void)
+{
+	for (int rhd = 0; rhd < 2; rhd++) {
+		int next = rhd ? 5 : 0;	/* "Pair a phone", or the first phone */
+
+		sample_reset(SAMPLE_FIVE);
+		sample.set[SET_STEERING_RIGHT] = rhd;
+		sample.set[SET_EFFECTS] = 1;
+		ui_nav_init(&sample, sample_event);
+		ui_nav_home(UI_FOCUS_COG);
+		host_run(0);
+		CHECK(theme_mode() == UI_FULL && st().focus == UI_FOCUS_COG && ui_home_ring() == -1);
+		CHECK(ui_home_page() == rhd);
+		ui_nav_key(rhd ? KEY_LEFT : KEY_RIGHT);
+		CHECK(st().focus == next && ui_home_ring() == next);	/* there at once */
+		host_draw();	/* as the unit draws after every key */
+		ui_nav_key(rhd ? KEY_LEFT : KEY_RIGHT);
+		CHECK(st().focus == (rhd ? 4 : 1) && ui_home_ring() == next);	/* still where it was: it travels */
+		host_run(400);
+		CHECK(ui_home_ring() == (rhd ? 4 : 1));
+		ui_nav_key(rhd ? KEY_RIGHT : KEY_LEFT);
+		ui_nav_key(rhd ? KEY_RIGHT : KEY_LEFT);
+		host_run(400);
+		CHECK(st().focus == UI_FOCUS_COG && ui_home_ring() == -1);
+		ui_nav_key(rhd ? KEY_LEFT : KEY_RIGHT);	/* and back from the cog it has gone to by the knob */
+		CHECK(ui_home_ring() == next);
+	}
 }
 
 static void home_start(void)
@@ -182,6 +221,11 @@ static void lists(void)
 	CHECK(sample.set[SET_WHEEL_UP_NEXT] == 0 && last(UI_EV_SETTING).arg == SET_WHEEL_UP_NEXT);
 	keys("p");
 	CHECK(sample.set[SET_WHEEL_UP_NEXT] == 1 && same(row(4)->value, "Next track"));
+	keys("r" "p");	/* music that played when the phone was last here is started again, or not */
+	CHECK(same(row(5)->label, "Resume music") && same(row(5)->value, "Off"));
+	CHECK(sample.set[SET_RESUME_MUSIC] == 0 && last(UI_EV_SETTING).arg == SET_RESUME_MUSIC);
+	keys("p");
+	CHECK(sample.set[SET_RESUME_MUSIC] == 1 && same(row(5)->value, "On"));
 
 	keys("b");
 	CHECK(st().page == PAGE_SETTINGS);
@@ -426,7 +470,23 @@ static void system_pages(void)
 {
 	start(SAMPLE_FIVE, 0);
 	keys("lp" "rrr" "pw");
-	CHECK(st().page == PAGE_SYSTEM && st().list->n == 3);
+	CHECK(st().page == PAGE_SYSTEM && st().list->n == 4 && same(row(1)->label, "Keep this session's log"));
+	CHECK(!row(1)->disabled && !row(1)->value);
+	/* "Keep this session's log": a push asks the application, which says in a word that it is done */
+	keys("r" "p");
+	CHECK(told(UI_EV_KEEP_LOG) == 1 && st().page == PAGE_SYSTEM && st().focus == 1);
+	sample.log_note = "Kept";
+	keys("p");
+	CHECK(told(UI_EV_KEEP_LOG) == 2 && same(row(1)->value, "Kept"));
+	sample.log_note = NULL;
+	sample.can_keep_log = 0;	/* a unit with no place for it: the row is off, the knob passes it */
+	ui_nav_refresh();
+	keys("l" "r");
+	CHECK(row(1)->disabled && st().focus == 2 && same(row(2)->label, "Reboot"));
+	sample.can_keep_log = 1;
+	ui_nav_refresh();
+	keys("ll");
+	CHECK(st().focus == 0);
 	sample.can_update = 0;		/* the car moves, or there is no updater */
 	keys("pw");
 	CHECK(st().page == PAGE_INFO && same(row(0)->label, "App version") && same(row(1)->value, "2"));
@@ -437,7 +497,7 @@ static void system_pages(void)
 	CHECK(st().focus == 6);		/* the knob skips "Software update": "Back" is next */
 	keys("l" "p");
 	CHECK(st().page == PAGE_INFO && st().focus == 4);	/* information: a push bumps */
-	keys("b" "r" "pw");
+	keys("b" "rr" "pw");
 	CHECK(st().page == PAGE_REBOOT && st().focus == 0 && same(row(0)->label, "Cancel"));
 	keys("p");
 	CHECK(st().page == PAGE_SYSTEM && told(UI_EV_REBOOT) == 0);
@@ -448,10 +508,10 @@ static void system_pages(void)
 	start(SAMPLE_FIVE, 0);
 	sample.can_develop = 1;
 	keys("lp" "rrr" "pw");
-	CHECK(st().page == PAGE_SYSTEM && st().list->n == 4 && same(row(1)->label, "Developer access") &&
-	      same(row(1)->value, "Off") && same(row(2)->label, "Reboot"));
-	keys("r" "p");
-	CHECK(sample.set[SET_DEVELOPER] == 1 && same(row(1)->value, "On") && st().page == PAGE_SYSTEM);
+	CHECK(st().page == PAGE_SYSTEM && st().list->n == 5 && same(row(2)->label, "Developer access") &&
+	      same(row(2)->value, "Off") && same(row(3)->label, "Reboot"));
+	keys("rr" "p");
+	CHECK(sample.set[SET_DEVELOPER] == 1 && same(row(2)->value, "On") && st().page == PAGE_SYSTEM);
 	CHECK(last(UI_EV_SETTING).arg == SET_DEVELOPER && last(UI_EV_SETTING).value == 1);
 	sample.can_develop = 0;
 	sample.set[SET_DEVELOPER] = 0;
@@ -539,7 +599,7 @@ static void taps(void)
 	CHECK(sounded(SND_DENY) == 1 && st().page == PAGE_INFO && st().focus == 0);
 	host_tap(rows_x + 300, ROW_Y(6));	/* "Back", three times, to Home */
 	CHECK(st().page == PAGE_SYSTEM);
-	host_tap(rows_x + 300, ROW_Y(2));
+	host_tap(rows_x + 300, ROW_Y(3));
 	CHECK(st().page == PAGE_SETTINGS && st().focus == 3);
 	host_tap(rows_x + 300, ROW_Y(4));
 	CHECK(st().page == PAGE_HOME && st().focus == UI_FOCUS_COG);
@@ -905,6 +965,7 @@ int main(void)
 	home_left();
 	sound_settings();
 	home_right();
+	home_ring_from_cog();
 	home_start();
 	lists();
 	pushes();

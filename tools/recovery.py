@@ -542,7 +542,8 @@ def build_spike_extras(cross, make, kernel, work, out, sdk_archive, root):
                  'launcherd', 'cpctl'):
         shutil.copy2(out / tool, kit / 'bin' / tool)
     # The logs as one file (the update page's link, the developer): a script among the app's tools.
-    for script in ('logs-pack', 'fault-save'):   # fault-save: a fault's record on the state partition
+    # fault-save: a fault's record on the state partition; state-note: a small fact of the launcher's there
+    for script in ('logs-pack', 'fault-save', 'state-note'):
         shutil.copy2(ROOT / 'recovery/plan-a' / script, kit / 'bin' / script)
         (kit / 'bin' / script).chmod(0o755)
     # Option B: the image's own init (root = this squashfs), the session, the
