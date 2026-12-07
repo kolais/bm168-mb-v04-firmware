@@ -178,6 +178,14 @@ restarted; the label on the car's tile follows at the next connection.
 
 - **Visual effects**: On moves screens in and out and fades into CarPlay;
   Off cuts.
+- **Car's screen for parking**: when the unit gives way to the car's own
+  screen. "Reverse and sensors", as the unit comes: in reverse, and for as
+  long as the car's parking sensors are on. "Reverse only": in reverse, and
+  CarPlay is back when the selector leaves it. Choose "Reverse only" if the
+  car's screen stays over CarPlay after a start until MENU is pressed: the
+  car keeps its sensors on as it pulls away, and the unit does not always
+  hear them go off. The row shows what was last chosen here; the choice is
+  kept in the unit's MCU.
 
 ### Sound
 

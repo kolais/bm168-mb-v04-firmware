@@ -43,6 +43,16 @@ MCU_ALLOW=${MCU_ALLOW:-"aa55000301 aa55000302 aa55000361 aa55000304 aa5500040a a
 # Still dropped: the MCU's other volume channels (07 01, 07 02), its tone
 # switches and presets (0B 00 03/05/06), and everything else.
 MCU_ALLOW="$MCU_ALLOW aa55000306 aa5500040700 aa5500050b0000 aa5500050b0001 aa5500050b0002 aa5500040b0106 aa5500041b00"
+# The gear as the MCU has it (owner, 2026-12-04): asked at each of its
+# parking-view reports, to find why its view once outlasted the car's.
+#   40 43 44     ask the gear (the answer is D0 43 54 g); it does nothing else
+MCU_ALLOW="$MCU_ALLOW aa550004404344"
+# The MCU's stored setting 156 and no other (owner, 2026-12-07): whether its
+# "parking sensors on" mark keeps the car's picture. The launcher sends it
+# only when the driver changes "Car's screen for parking"; the MCU writes its
+# flash when the value differs. Every other 4C 21 stays dropped.
+#   4C 21 00 9C 00 0v   setting 156 to 0 or 1
+MCU_ALLOW="$MCU_ALLOW aa5500074c21009c0000 aa5500074c21009c0001"
 
 say() { echo "plana: $*"; }
 die() { echo "plana: FAIL: $*"; exit 1; }

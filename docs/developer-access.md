@@ -111,8 +111,8 @@ first 150 lines of the launcher's log and the last 350.
 
 Every drive leaves its log too: when the MCU says the ignition has gone
 off, about five seconds before it cuts the unit's power, the launcher
-writes `drive-NNNN.txt`, the newest three, with the first 200 lines of
-its log and the last 250, at most 48 KB. A car that falls asleep with the
+writes `drive-NNNN.txt`, the newest three, with the first 300 lines of
+its log and the last 250, at most 56 KB. A car that falls asleep with the
 ignition never on gives no such notice, and that run leaves none.
 
 Small facts the launcher must know again at the next start are single

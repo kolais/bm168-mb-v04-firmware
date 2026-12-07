@@ -101,10 +101,23 @@ long io_now_ms(void)
 	return clock_ms;
 }
 
+/* The log's last lines, for the scenarios that are about what it says. */
+static char logged[64][200];
+static unsigned n_logged;
+
 void io_log(const char *line)
 {
+	snprintf(logged[n_logged++ % 64], sizeof(logged[0]), "%s", line);
 	if (verbose)
 		printf("         %s\n", line);
+}
+
+static int said(const char *what)	/* among the last 64 lines */
+{
+	for (int i = 0; i < 64; i++)
+		if (strstr(logged[i], what))
+			return 1;
+	return 0;
 }
 
 const char *io_root(void)
@@ -630,6 +643,9 @@ static void profile(int code)	/* the patched MCU: the car's driver profile, fres
 
 #define WHEEL(code) mcu(0xD0, 5, 0x4B, 0x81, 0x00, code, 0x00)	/* a key of the steering wheel */
 #define PARKING(on) mcu(0x8B, 1, on)	/* the car's camera or parking view comes, goes */
+
+#define GEAR(g) mcu(0xD0, 3, 'C', 'T', g)	/* the MCU's answer to 40 'C' 'D' */
+#define SENSORS(a, b) mcu(0xD0, 10, 'L', 'A', a, a, a, a, b, a, a, a)	/* the parking sensors' eight distances */
 
 /* The iDrive controller, as the MCU reports it (codes from the car). */
 static void knob(char c)
@@ -1525,6 +1541,91 @@ static void s_music_noted(void)
 /* Every drive's log is kept when the ignition goes off (the MCU says so about
  * five seconds before it cuts the power): after "Resume music"'s note, which
  * is the smaller, and once for one ignition-off however often it is said. */
+/* The MCU's parking view beside the car's own state (the car, 2026-12-04:
+ * the view stood for a minute after a quick start, with the car's sensors
+ * long off). At every 8B the MCU is asked for its gear, and the log has the
+ * answer and what the sensors' distances say. */
+static void s_parking_gear(void)
+{
+	drive_with_profile();
+	run(9000);
+	cursor = n_did;
+	PARKING(1);
+	THEN("mcu 40 43 44");
+	mcu(0xD0, 3, 'C', 'U', 3);
+	GEAR('2');
+	CHECK(said("the car's parking view: on"));
+	CHECK(said("gear, as the MCU has it: reverse; speed 3"));
+	SENSORS(0xFD, 0x28);
+	CHECK(said("parking sensors: something near (the nearest reads 28)"));
+	SENSORS(0xFD, 0x30);
+	CHECK(!said("the nearest reads 30"));	/* not every step of it */
+	run(1000);
+	PARKING(1);	/* the lever leaves reverse: the view stays, said again */
+	THEN("mcu 40 43 44");
+	GEAR('3');
+	CHECK(said("the car's parking view: on, said again"));
+	CHECK(said("gear, as the MCU has it: drive"));
+	SENSORS(0xFD, 0xFD);
+	CHECK(said("parking sensors: all FD"));
+	SENSORS(0xFE, 0xFE);
+	CHECK(said("parking sensors: all FE"));	/* the car's are off; the MCU's view stands */
+	run(2000);
+	NOT("mcu 40 43 44");	/* asked at its reports only */
+	PARKING(0);
+	THEN("mcu 40 43 44");
+	GEAR('3');
+	CHECK(said("the car's parking view: off"));
+	PARKING(1);	/* the next view: its first distances are logged again */
+	memset(logged, 0, sizeof(logged));
+	SENSORS(0xFE, 0xFE);
+	CHECK(said("parking sensors: all FE"));
+}
+
+/* A view that stood before the launcher started: its 8B 01 went by unheard.
+ * The MCU's answer to the first command says so; the picture is not asked
+ * for into it, and is when it ends. */
+static void s_parking_before_start(void)
+{
+	mcu(0x81, 13, 0x61, 0, 0x07, 0xEA, 12, 7, 16, 50, 0, 1, 0, 0, 0x8A);
+	CHECK(said("the car's parking view was on before the launcher started"));
+	THEN("mcu 40 43 44");
+	GEAR('3');
+	CHECK(said("gear, as the MCU has it: drive"));
+	mcu_ignition_off = 1;	/* (the test's MCU drops a request, as the real one does into a view) */
+	drive_with_profile();
+	run(9000);
+	cursor = n_did;
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	mcu(0xDE, 2, 0x00, 0x01);
+	run(3000);
+	NOT("mcu 4c 00 00");	/* not asked again into the view */
+	mcu_ignition_off = 0;
+	PARKING(0);
+	THEN("mcu 4c 00 00");	/* at once when it is over */
+}
+
+/* "Car's screen for parking" (Display, the unit's): the MCU's stored setting
+ * 156, written only when the driver changes the row, and kept. */
+static void s_parking_setting(void)
+{
+	nobody_drives();
+	cursor = n_did;
+	knobs("rrr" "p" "r" "pw");	/* Settings, Display */
+	CHECK(same(screen(), "list Display"));
+	NOT("mcu 4c 21 00 9c 00 00");
+	NOT("mcu 4c 21 00 9c 00 01");	/* never by itself */
+	knobs("rrr" "p");	/* the fourth row: "Reverse only" */
+	CHECK(model()->set[SET_PARKING_SENSORS] == 0);
+	THEN("mcu 4c 21 00 9c 00 00");
+	CHECK(kept("parking-sensors", "0"));
+	knobs("p");	/* and back */
+	CHECK(model()->set[SET_PARKING_SENSORS] == 1);
+	THEN("mcu 4c 21 00 9c 00 01");
+	CHECK(kept("parking-sensors", "1"));
+}
+
 static void s_drive_log(void)
 {
 	drive_with_profile();
@@ -2875,6 +2976,9 @@ static const struct {
 	{ "carplay-into-parking-view", s_carplay_into_parking_view, "11:1 00:2 aa:0", NULL },
 	{ "keep-log", s_keep_log, "11:1 00:2 aa:0", NULL },
 	{ "music-noted", s_music_noted, "11:1 00:2 aa:0", NULL },
+	{ "parking-gear", s_parking_gear, "11:1 00:2 aa:0", NULL },
+	{ "parking-before-start", s_parking_before_start, "11:1 00:2 aa:0", NULL },
+	{ "parking-setting", s_parking_setting, "11:1 00:2 aa:0", NULL },
 	{ "drive-log", s_drive_log, "11:1 00:2 aa:0", NULL },
 	{ "music-phone-back", s_music_phone_back, "11:1 00:2 aa:0", NULL },
 	{ "music-noted-car-awake", s_music_noted_car_awake, "11:1 00:2 aa:0", NULL },

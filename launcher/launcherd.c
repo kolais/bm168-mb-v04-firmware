@@ -497,6 +497,58 @@ static void reversing(int on);
 static int car_minutes = -1;	/* the car's time of day when it last said it, in minutes; -1 not yet */
 static long car_minutes_at_ms;
 
+/* The MCU's parking view beside the car's own state, for the log. The MCU
+ * keeps the view (8B 01) while the gear is reverse or a mark of its own,
+ * "the sensors are on", stands; that mark has outlasted the car's sensors (the
+ * car, 2026-12-04: the car's picture for a minute after a quick start, until
+ * a short MENU press, which clears it). The MCU reports neither the mark nor
+ * the car's message that sets and clears it, but it gives its gear on request
+ * (40 'C' 'D': D0 'C' 'T' g; nothing else is done by it), and the sensors'
+ * distances while the view lasts. Every gear change during a view makes an
+ * 8B report, so the gear asked for at each one tells which of the two the
+ * report came from. */
+static int gear_said = -1;	/* the gear last logged, -1: the next answer is logged whatever it is */
+static int speed_said = -1;	/* the car's speed as the MCU last reported it (D0 'C' 'U'), in its own unit */
+static int sensors_said = -1;	/* the sensors' distances as last logged: 0 all FE, 1 all FD, 2 both, 3 something near */
+
+static void parking_said(int on)
+{
+	static const unsigned char gear[] = { 'C', 'D' };
+
+	if (on == reversing_now)
+		say("the car's parking view: %s, said again", on ? "on" : "off");
+	gear_said = -1;
+	mcu_send(0x40, gear, 2);
+}
+
+static void gear_report(int g)
+{
+	if (g != gear_said)
+		say("gear, as the MCU has it: %s; speed %d", g == '1' ? "neutral" : g == '2' ? "reverse" : g == '3' ? "drive" :
+		    g == '4' ? "park" : "none yet", speed_said);
+	gear_said = g;
+}
+
+static void sensors_report(const unsigned char *d)	/* eight distances */
+{
+	int fe = 0, fd = 0, nearest = 0xFF, now;
+
+	for (int i = 0; i < 8; i++) {
+		fe += d[i] == 0xFE;
+		fd += d[i] == 0xFD;
+		if (d[i] < nearest)
+			nearest = d[i];
+	}
+	now = fe == 8 ? 0 : fd == 8 ? 1 : fe + fd == 8 ? 2 : 3;
+	if (now == sensors_said)
+		return;
+	sensors_said = now;
+	if (now == 3)
+		say("parking sensors: something near (the nearest reads %02x)", nearest);
+	else
+		say("parking sensors: %s", now == 0 ? "all FE" : now == 1 ? "all FD" : "FD and FE");
+}
+
 /* One MCU report (frame verified). Phase 1 acts on illumination and logs
  * keys and ACC by code for the car session (docs/launcher-analysis.md,
  * MCU -> Launcher commands); key mapping and the ACC sequence follow. */
@@ -540,6 +592,12 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 				core_key(c);
 		} else if (n >= 3 && d[0] == 'C' && d[1] == 'Q' && (d[2] == '0' || d[2] == '1')) {
 			ignition_is(d[2] == '1');	/* the car's own word, 0.2 s before the MCU's 8A */
+		} else if (n >= 3 && d[0] == 'C' && d[1] == 'T') {
+			gear_report(d[2]);
+		} else if (n >= 3 && d[0] == 'C' && d[1] == 'U') {
+			speed_said = d[2];	/* for the log, beside the gear: the MCU drops its mark above 50 */
+		} else if (n >= 10 && d[0] == 'L' && d[1] == 'A') {
+			sensors_report(d + 2);
 		} else if (n >= 9 && d[0] == 0x10 && d[6] < 24 && d[7] < 60) {
 			/* The car's date and time (seen in the car, 2026-11-25: 10 00 00
 			 * yy mm dd hh mm ss, about once a minute): the top band's clock,
@@ -587,9 +645,21 @@ static void mcu_report(int cmd, const unsigned char *d, int n)
 		if (n >= 4 && d[0] == 0x02 && d[1] == 0x3A)
 			profile_report(d[2], d[3]);
 		break;
+	case 0x81:	/* the answer to our first command: the date, the car's state, the version */
+		/* A view that began before we listened (the car, 2026-12-07: its
+		 * 8B 01 had gone by, and the launcher asked for the picture into
+		 * it, not knowing): the answer has it as its tenth byte. */
+		if (n >= 10 && d[0] == 0x61 && d[9] == 1 && !reversing_now) {
+			say("the car's parking view was on before the launcher started");
+			parking_said(1);
+			reversing(1);
+		}
+		break;
 	case 0x8B:	/* the car shows its camera or parking view (reverse gear, the sensors): 1; no longer: 0 */
-		if (n >= 1)
+		if (n >= 1) {
+			parking_said(d[0] == 1);
 			reversing(d[0] == 1);
+		}
 		break;
 	case 0x86:	/* a volume, after 06 (asked) or 07 (set): channel, level */
 		if (n >= 2)
@@ -977,8 +1047,8 @@ static int mcu_seen;	/* the MCU's own volumes and tone have been taken as the fi
 static void settings_store(void)
 {
 	char text[1536];
-	int n = snprintf(text, sizeof(text), "offer %d\nlast %d\nseen %d", model.set[SET_OFFER_OTHER_PHONE], set_last,
-			 mcu_seen);
+	int n = snprintf(text, sizeof(text), "offer %d\nlast %d\nseen %d\nparking-sensors %d",
+			 model.set[SET_OFFER_OTHER_PHONE], set_last, mcu_seen, model.set[SET_PARKING_SENSORS]);
 
 	for (int p = 0; p < DRIVER_GUEST; p++) {
 		if (!kept[p].used)
@@ -1003,6 +1073,8 @@ static void settings_restore(void)
 	for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
 		if (sscanf(line, "offer %d", &v) == 1) {
 			model.set[SET_OFFER_OTHER_PHONE] = v != 0;
+		} else if (sscanf(line, "parking-sensors %d", &v) == 1) {
+			model.set[SET_PARKING_SENSORS] = v != 0;
 		} else if (sscanf(line, "last %d", &v) == 1) {
 			set_last = v >= 1 && v <= 3 ? v : 0;
 		} else if (sscanf(line, "seen %d", &v) == 1) {
@@ -1145,6 +1217,7 @@ static void reversing(int on)
 	reversing_now = on;
 	say("the car's parking view: %s", on ? "on" : "off");
 	if (on) {
+		sensors_said = -1;
 		resume_after = 0;
 		if (model.set[SET_REVERSING] == UI_REV_PAUSE && state == UP && !call_on && !tel_on) {
 			resume_after = music_on;
@@ -2936,6 +3009,22 @@ static void on_event(enum ui_event ev, int arg, int value)
 		} else if (arg == SET_OFFER_OTHER_PHONE) {
 			say("offer other phone in CarPlay: %s", value ? "on" : "off");
 			settings_store();
+		} else if (arg == SET_PARKING_SENSORS) {
+			/* The MCU's stored setting 156 (4C 21 key key value value; it
+			 * writes its settings to its flash when the value differs). On, the
+			 * MCU keeps the car's picture while a mark of its own, "the car's
+			 * parking sensors are on", stands, and that mark outlasts the
+			 * sensors when the car switches them off by itself on the way (the
+			 * car, 2026-12-04 and -07: the car's picture over CarPlay until a
+			 * MENU press). Off, the view follows the lever alone. Sent only
+			 * here, when the driver changes the row: the launcher cannot read
+			 * the setting, and never writes it unasked. */
+			const unsigned char set156[] = { 0x21, 0x00, 0x9C, 0x00, (unsigned char)(value != 0) };
+
+			say("the car's screen for parking: %s (MCU setting 156 to %d)", value ? "reverse and sensors" : "reverse only",
+			    value != 0);
+			mcu_send(0x4C, set156, 5);
+			settings_store();
 		} else if (arg == SET_DEVELOPER) {	/* kept by the system's own script, not with our settings */
 			say("developer access: %s", value ? "on" : "off");
 			io_dev_access(value);
@@ -3142,6 +3231,7 @@ static void settings_start(void)
 	d->set[SET_VOLUME_MEDIA] = d->set[SET_VOLUME_CALL] = d->set[SET_VOLUME_NAVIGATION] = 30;
 	d->set[SET_VOLUME_REVERSING] = 21;
 	model.set[SET_OFFER_OTHER_PHONE] = config("OFFER_OTHER_PHONE", 1, 0, 1);
+	model.set[SET_PARKING_SENSORS] = 1;	/* as the MCU comes; the row shows what was last chosen here */
 	settings_restore();	/* what was chosen stands */
 	bench = config("BENCH", 0, 0, 1);
 	settings_use(kept[set_last].used ? set_last : DRIVER_NOBODY);

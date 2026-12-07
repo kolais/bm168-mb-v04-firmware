@@ -66,6 +66,7 @@ void sample_reset(enum sample_set which)
 	sample.set[SET_OFFER_OTHER_PHONE] = 1;
 	sample.set[SET_WHEEL_UP_NEXT] = 1;
 	sample.set[SET_RESUME_MUSIC] = 1;
+	sample.set[SET_PARKING_SENSORS] = 1;
 	sample.set[SET_BRIGHTNESS] = 70;
 	sample.set[SET_VOLUME_MEDIA] = 30;
 	sample.set[SET_VOLUME_CALL] = 30;

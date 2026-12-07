@@ -584,9 +584,16 @@ static void taps(void)
 	host_tap(rows_x + 200, ROW_Y(1));
 	CHECK(sample.set[SET_STEERING_RIGHT] == 0);
 
-	/* There is no Back button: a list's last row is "Back". */
-	CHECK(st().list->n == 4 && st().list->rows[3].back && same(row(3)->label, "Back"));
+	/* "Car's screen for parking": the last setting, one of two */
+	CHECK(same(row(3)->label, "Car's screen for parking") && same(row(3)->value, "Reverse and sensors"));
 	host_tap(rows_x + 200, ROW_Y(3));
+	CHECK(sample.set[SET_PARKING_SENSORS] == 0 && same(row(3)->value, "Reverse only") && st().page == PAGE_DISPLAY);
+	host_tap(rows_x + 200, ROW_Y(3));
+	CHECK(sample.set[SET_PARKING_SENSORS] == 1);
+
+	/* There is no Back button: a list's last row is "Back". */
+	CHECK(st().list->n == 5 && st().list->rows[4].back && same(row(4)->label, "Back"));
+	host_tap(rows_x + 200, ROW_Y(4));
 	CHECK(st().page == PAGE_SETTINGS && st().focus == 1 && sounded(SND_BACK) == 1);
 	host_tap(rows_x + 300, ROW_Y(3));
 	host_run(100);

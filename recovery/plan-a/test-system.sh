@@ -181,12 +181,18 @@ ds the ignition went off
 want 'kept as drive-0001.txt' 'a drive record'; wantrc 0 'a drive record'
 D1=$F/state/autotop/faults/drive-0001.txt
 ok 'head -n 1 $D1 | grep -q "^drive: the ignition went off$"' 'it says what happened'
-ok 'grep -q "^entry 199 of the drive$" $D1 && ! grep -q "^entry 200 of the drive$" $D1 && grep -q "^entry 650 of the drive$" $D1 && ! grep -q "^entry 649 of the drive$" $D1' 'the first 200 lines and the last 250'
-ok '[ "$(wc -c < $D1)" -le 48000 ]' 'within its size'
+ok 'grep -q "^entry 299 of the drive$" $D1 && ! grep -q "^entry 300 of the drive$" $D1 && grep -q "^entry 650 of the drive$" $D1 && ! grep -q "^entry 649 of the drive$" $D1' 'the first 300 lines and the last 250'
+ok '[ "$(wc -c < $D1)" -le 56000 ]' 'within its size'
 ds again
 want 'less than a minute ago' 'the ignition off and on and off within the minute keeps one'; wantrc 1 'a second drive record within the minute'
 now=1; ds again; ds again; ds again
 ok '[ "$(ls $F/state/autotop/faults | grep -c "^drive-")" -eq 3 ] && [ ! -f $D1 ]' 'the newest three'
+# a log longer than its last part and no longer than both parts together goes in whole
+# (the car, 2026-12-07: a drive of some 300 lines lost its first minute)
+i=0; while [ $i -lt 400 ]; do echo "line $i of a middling drive"; i=$((i + 1)); done > $F/tmp/launcherd.log
+ds a middling drive
+D2=$(ls $F/state/autotop/faults/drive-*.txt | tail -n 1)
+ok '[ "$(grep -c "^line 0 of a middling drive$" $D2)" = 1 ] && [ "$(grep -c "^line 399 of a middling drive$" $D2)" = 1 ] && [ "$(grep -c "of a middling drive$" $D2)" = 400 ] && ! grep -q "left out" $D2' 'a middling log goes in whole, once'
 ok '[ "$(ls $F/state/autotop/faults | grep -c "^session-")" -eq 3 ] && [ "$(ls $F/state/autotop/faults | grep -c "^connect-")" -eq 8 ] && [ "$(ls $F/state/autotop/faults | grep -c "^fault-")" -eq 5 ]' 'the other kinds untouched'
 
 # ---- state-note: a small fact kept across power-off ----

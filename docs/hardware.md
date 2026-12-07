@@ -87,7 +87,16 @@ the MCU proxy passes only the ones listed in `recovery/plan-a/plana-up.sh`.
 | `0B 01 06` | ask the tone; the answers are `9C 06 <preset>`, `9C 00`, `9C 01`, `9C 02 <value>` |
 
 The MCU reports `8B 01` when the car shows its camera or parking view and
-`8B 00` when it no longer does. The steering wheel's up and down arrive as
+`8B 00` when it no longer does. While that view lasts it does not give the
+unit's picture, whoever asks. Its view has been seen to outlast the car's
+(a quick start, the selector through reverse on the way to drive): a short
+press of MENU or BACK ends it, and "Car's screen for parking: Reverse only"
+in Display prevents it (the MCU's stored setting 156 off, `4C 21 00 9C 00 00`;
+the proxy passes that setting and no other). To find out why, the launcher asks the MCU
+for its gear at each of these reports (`40 43 44`; the answer is
+`D0 43 54 <g>`, `'1'` neutral, `'2'` reverse, `'3'` drive, `'4'` park) and
+logs it with what the parking sensors' distances say (`D0 4C 41` and eight
+bytes, sent while the view lasts). The steering wheel's up and down arrive as
 keys `15` and `16` (`D0 4B 81 00 15`) while the car is on the unit's sound.
 
 The MCU has two more volume channels (telephone, navigation) that it turns

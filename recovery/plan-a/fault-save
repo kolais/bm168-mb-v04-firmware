@@ -42,7 +42,7 @@ KIND=fault; KEEP=5; LINES=120; BYTES=28000; MCU=30
 [ "${FAULT_KIND:-}" = connect ] && { KIND=connect; KEEP=8; LINES=260; BYTES=44000; }
 FIRST=0   # lines of the launcher's log from its start, before its last $LINES
 [ "${FAULT_KIND:-}" = session ] && { KIND=session; KEEP=3; FIRST=150; LINES=350; BYTES=80000; MCU=80; }
-[ "${FAULT_KIND:-}" = drive ] && { KIND=drive; KEEP=3; FIRST=200; LINES=250; BYTES=48000; MCU=40; }
+[ "${FAULT_KIND:-}" = drive ] && { KIND=drive; KEEP=3; FIRST=300; LINES=250; BYTES=56000; MCU=40; }
 say() { echo "fault-save: $*"; }
 up() { $B cut -d. -f1 /proc/uptime 2> /dev/null || echo 0; }
 
@@ -59,7 +59,12 @@ new=$T/fault-save.$$
     for f in launcherd-ends.log:20 launcherd-ended.log:120 launcherd.log:$LINES mcu.log:$MCU; do
         [ -f $T/${f%:*} ] || continue
         all=$($B wc -l < $T/${f%:*})
-        if [ $FIRST -gt 0 ] && [ ${f%:*} = launcherd.log ] && [ $all -gt $((FIRST + LINES)) ]; then
+        if [ $FIRST -gt 0 ] && [ ${f%:*} = launcherd.log ] && [ $all -le $((FIRST + LINES)) ]; then
+            echo "== ${f%:*} (all $all lines)"     # no longer than its two ends together: whole
+            $B cat $T/${f%:*}
+            continue
+        fi
+        if [ $FIRST -gt 0 ] && [ ${f%:*} = launcherd.log ]; then
             echo "== ${f%:*} (first $FIRST lines)"
             $B head -n $FIRST $T/${f%:*}
             echo "== ${f%:*} ($((all - FIRST - LINES)) lines left out)"

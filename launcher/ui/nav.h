@@ -31,6 +31,7 @@ enum ui_setting {
 	SET_BASS, SET_MID, SET_TREBLE,	/* -12..+12: the MCU's steps either side of flat (in this order) */
 	SET_DEVELOPER,			/* a shell over the unit's Wi-Fi: 0 off, 1 on */
 	SET_RESUME_MUSIC,		/* music that played when a phone's last session ended is started again: 0 off, 1 on */
+	SET_PARKING_SENSORS,		/* the car's screen comes: 0 in reverse only, 1 also while its parking sensors are on (the MCU's stored setting 156) */
 	SET_COUNT
 };
 

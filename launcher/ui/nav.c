@@ -23,6 +23,7 @@ enum act {
 static const char *const off_on[] = { "Off", "On", NULL };
 static const char *const left_right[] = { "Left", "Right", NULL };
 static const char *const wheel_up[] = { "Previous track", "Next track", NULL };
+static const char *const parking[] = { "Reverse only", "Reverse and sensors", NULL };
 static const char *const sound_levels[] = { "Off", "Actions", "All", NULL };
 static const char *const reversing[] = { "Lower", "Pause", "No change", NULL };
 
@@ -61,6 +62,7 @@ static const struct {
 	[SET_TREBLE] = { "Treble", NULL, -12, 12, 1, "" },
 	[SET_DEVELOPER] = { "Developer access", off_on, 0, 0, 0, NULL },
 	[SET_RESUME_MUSIC] = { "Resume music", off_on, 0, 0, 0, NULL },
+	[SET_PARKING_SENSORS] = { "Car's screen for parking", parking, 0, 0, 0, NULL },
 };
 
 static struct ui_model *m;
@@ -278,6 +280,7 @@ static void build(void)
 		add_setting(SET_BRIGHTNESS);
 		add_setting(SET_STEERING_RIGHT);
 		add_setting(SET_EFFECTS);
+		add_setting(SET_PARKING_SENSORS);	/* last: the rows above keep their places */
 		break;
 	case PAGE_SOUND:
 		list.title = "Sound";

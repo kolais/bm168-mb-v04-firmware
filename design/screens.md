@@ -92,7 +92,7 @@ Settings is a list of four groups; each opens a list. As in the car's own settin
 | Group | Rows |
 |---|---|
 | General | Name, Connect at ignition, Offer other phone in CarPlay, Paired phones, Steering wheel up, Resume music |
-| Display | Brightness, Steering side, Visual effects |
+| Display | Brightness, Steering side, Visual effects, Car's screen for parking |
 | Sound | Media volume, Call volume, Navigation volume, Music when reversing, Reversing volume, Equaliser (Preset, Bass, Mid, Treble), Launcher sounds, Launcher volume |
 | System | System info (App version, System version, Kernel, Processor, Panel, Software update), Keep this session's log, Developer access (only in an image built with a developer's key; Off unless switched on), Reboot |
 
@@ -114,7 +114,7 @@ Row kinds:
 
 Settings are of two kinds (owner, 2026-11-30), and all of them are kept.
 
-- **The unit's**, the same whoever drives: Name, Steering side, Developer access, Offer other phone in CarPlay, the paired phones and their driver profiles.
+- **The unit's**, the same whoever drives: Name, Steering side, Car's screen for parking (kept in the MCU itself), Developer access, Offer other phone in CarPlay, the paired phones and their driver profiles.
 - **The driver's**, one set for each of the car's three profiles: Connect at ignition, Steering wheel up, Resume music, Brightness, Visual effects, everything in Sound.
 
 The screens are the same for both kinds and say nothing about it: whose settings are on the screen is told by the profile in the status, and by that alone.
