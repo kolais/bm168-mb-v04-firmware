@@ -32,7 +32,11 @@ free.
 
 ## 3. Start it
 
-Stick in the **CARPLAY** socket. Power on, stop U-Boot at its prompt, then:
+Stick in the **CARPLAY** socket. Power on and stop U-Boot at its prompt:
+press a key in the console's terminal during the second or two after
+U-Boot's banner, and it waits for commands instead of starting the stock
+software ([hardware.md, "Console"](hardware.md#console)). If you miss it, the
+unit starts as usual: cycle power and try again. Then:
 
     usb start
     fatload usb 0:1 0x1000000 CAPTURE.BIN
