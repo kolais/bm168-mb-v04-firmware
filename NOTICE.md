@@ -20,6 +20,7 @@ Everything here is under the MIT licence (`LICENSE`), with two exceptions:
 | LVGL 9.2.2 | lvgl.io | MIT |
 | Inter 4.1 (the typeface, compiled into the launcher) | rsms.me/inter | SIL Open Font License 1.1 |
 | Dropbear 2025.89 (the developer shell's SSH server) | matt.ucc.asn.au/dropbear | MIT-style, see its `LICENSE` |
+| BusyBox 1.36.1 (the capture system's shell and tools, built from source; `recovery/busybox-capture.config`) | busybox.net | GPL-2.0 |
 | Bootlin toolchains | toolchains.bootlin.com | GPL and others (build tools only) |
 
 ## Included here

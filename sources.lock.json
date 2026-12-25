@@ -60,5 +60,11 @@
     "url": "https://matt.ucc.asn.au/dropbear/releases/dropbear-2025.89.tar.bz2",
     "file": "dropbear-2025.89.tar.bz2",
     "sha256": "0d1f7ca711cfc336dc8a85e672cab9cfd8223a02fe2da0a4a7aeb58c9e113634"
+  },
+  "busybox": {
+    "version": "1.36.1",
+    "url": "https://busybox.net/downloads/busybox-1.36.1.tar.bz2",
+    "file": "busybox-1.36.1.tar.bz2",
+    "sha256": "b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314"
   }
 }

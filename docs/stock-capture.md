@@ -1,9 +1,11 @@
 # Capturing your own unit
 
-The build needs your unit's stock software, and the way back to stock needs
-all of its flash. Both come from one capture, made by a small Linux system
-that runs from RAM and cannot write the flash (its NAND driver refuses
-erase and program).
+Two things need your unit's stock software: the image you install is made
+from it (the vendor's programs and libraries are taken from your capture,
+none are in this repository), and the way back to stock needs all of the
+unit's flash. Both come from one capture, made by a small Linux system that
+runs from RAM and cannot write the flash (its NAND driver refuses erase and
+program). That capture system is the one part built without any stock file.
 
 You need: the console ([hardware.md](hardware.md)), one FAT32 stick that
 U-Boot reads, and this repository's first build step.
@@ -13,7 +15,9 @@ U-Boot reads, and this repository's first build step.
     make recovery-capture
 
 gives `dist/recovery-capture/autotop-recovery.bin` (a kernel with its own
-small root in RAM, about 4 MB). This build needs no stock software.
+small root in RAM, about 2.5 MB). This build needs no stock software: the
+root holds BusyBox built from its upstream source and this repository's
+capture tool, nothing else. (Every other image is made from your capture.)
 
 ## 2. Prepare the stick
 

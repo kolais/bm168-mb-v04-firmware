@@ -10,18 +10,18 @@ import subprocess
 import sys
 import zlib
 
-from build import ROOT, BOARD, LOCK, configure, dropbear, run, sha, stock_image, stock_verify, unpack, verified_sdk
+from build import ROOT, BOARD, LOCK, busybox, configure, dropbear, run, sha, stock_image, stock_verify, unpack, verified_sdk
 import restore_manifest
 
 
 def check_applets(runtime, init):
-    """Every BusyBox applet the init script calls must exist in the stock binary."""
+    """Every BusyBox applet the init script calls must exist in the image's BusyBox."""
     listed = subprocess.check_output(['qemu-arm', '-L', str(runtime),
                                       str(runtime / 'bin/busybox'), '--list'], text=True).split()
     used = set(re.findall(r'/bin/busybox (\w+)', init.read_text()))
     missing = sorted(used - set(listed))
     if missing:
-        raise RuntimeError(f'{init.name} uses BusyBox applets missing from stock: {missing}')
+        raise RuntimeError(f'{init.name} uses BusyBox applets this BusyBox lacks: {missing}')
 
 
 def build_capture(cross, out, work, empty):
@@ -804,25 +804,33 @@ def main():
             raise RuntimeError('writer patch format header differs from recovery/bm168_nand_format.h')
     unpack('toolchain', Path('/work/toolchain'))
     cross = '/work/toolchain/bin/arm-linux-'
-    image, reference = stock_image()
-    extracted = work / 'extracted'
-    if extracted.exists():
-        shutil.rmtree(extracted)
-    with (out / 'extraction.log').open('w') as log:
-        run('ubireader_extract_files', '-k', '-x', '-o', extracted, image,
-            stdout=log, stderr=subprocess.STDOUT)
-    if re.search(r'\b(?:Warn|Error|Fatal)\b', (out / 'extraction.log').read_text(), re.I):
-        raise RuntimeError('Baseline extraction reported an error; inspect extraction.log')
-    roots = list(extracted.glob('*/rootfs'))
-    if len(roots) != 1:
-        raise RuntimeError('Expected one rootfs volume')
-    root = roots[0]
-    stock_verify(root, reference)
-    files = ['bin/busybox', 'lib/ld-linux-armhf.so.3', 'lib/libc.so.6', 'lib/libcrypt.so.1']
-    if storage:
-        files.append('usr/bin/openssl')
-    if wifi:
-        files += stock_closure(root, ['usr/bin/hostapd', 'usr/bin/hostapd_cli'], cross, files)
+    # The capture system is what a builder runs before having any stock file:
+    # its root holds a BusyBox built here and this repository's tools, nothing
+    # of the stock software. Every other image takes BusyBox and its libraries
+    # from the builder's capture of the stock root.
+    own = capture
+    if own:
+        root, files = None, []
+    else:
+        image, reference = stock_image()
+        extracted = work / 'extracted'
+        if extracted.exists():
+            shutil.rmtree(extracted)
+        with (out / 'extraction.log').open('w') as log:
+            run('ubireader_extract_files', '-k', '-x', '-o', extracted, image,
+                stdout=log, stderr=subprocess.STDOUT)
+        if re.search(r'\b(?:Warn|Error|Fatal)\b', (out / 'extraction.log').read_text(), re.I):
+            raise RuntimeError('Baseline extraction reported an error; inspect extraction.log')
+        roots = list(extracted.glob('*/rootfs'))
+        if len(roots) != 1:
+            raise RuntimeError('Expected one rootfs volume')
+        root = roots[0]
+        stock_verify(root, reference)
+        files = ['bin/busybox', 'lib/ld-linux-armhf.so.3', 'lib/libc.so.6', 'lib/libcrypt.so.1']
+        if storage:
+            files.append('usr/bin/openssl')
+        if wifi:
+            files += stock_closure(root, ['usr/bin/hostapd', 'usr/bin/hostapd_cli'], cross, files)
     init = ROOT / ('recovery/init-plana-bt' if plana_b else 'recovery/init-spike' if spike else 'recovery/init-wifi' if wifi else 'recovery/init-writer' if writer else 'recovery/init-capture' if capture else
                    'recovery/init-readonly' if storage else 'recovery/init')
     runtime = work / 'runtime'
@@ -842,23 +850,30 @@ def main():
         target = runtime / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
+    if own:
+        built = busybox(Path('/work'))
+        (runtime / 'bin').mkdir()
+        shutil.copy2(built, runtime / 'bin/busybox')
+        listing.append(f'file /bin/busybox {runtime / "bin/busybox"} 0755 0 0')
     listing += ['nod /dev/console 0600 0 0 c 5 1', 'nod /dev/null 0666 0 0 c 1 3',
                 f'file /init {init} 0755 0 0']
     if wifi:
         listing.append(f'file /etc/hostapd-bench.conf {ROOT / "recovery/wifi/hostapd-bench.conf"} 0600 0 0')
-    for name in ('sh', 'ls', 'cat', 'mount', 'umount', 'dmesg', 'uname', 'reboot', 'sleep', 'ps'):
+    for name in ('sh', 'ls', 'cat', 'mount', 'umount', 'dmesg', 'uname', 'reboot', 'sleep', 'ps') + \
+            (('sync', 'sha256sum', 'cp', 'df', 'head', 'hexdump', 'mkdir') if own else ()):
         listing.append(f'slink /bin/{name} busybox 0777 0 0')
     cpio_list = work / 'initramfs.list'
     cpio_list.write_text('\n'.join(listing) + '\n')
-    run('qemu-arm', '-L', runtime, runtime / 'bin/busybox', 'sh', '-c', 'echo VENDOR_BUSYBOX_OK')
+    run('qemu-arm', '-L', runtime, runtime / 'bin/busybox', 'sh', '-c', 'echo BUSYBOX_OK' if own else 'echo VENDOR_BUSYBOX_OK')
     run('qemu-arm', '-L', runtime, runtime / 'bin/busybox', 'sh', '-n', init)
     if storage:
         empty = work / 'empty'
         empty.write_bytes(b'')
-        digest = subprocess.check_output(['qemu-arm', '-L', str(runtime),
+        digest = subprocess.check_output(['qemu-arm', str(runtime / 'bin/busybox'), 'sha256sum', str(empty)] if own else
+                    ['qemu-arm', '-L', str(runtime),
                     str(runtime / 'usr/bin/openssl'), 'dgst', '-sha256', str(empty)], text=True)
         if sha(empty) not in digest:
-            raise RuntimeError('Selected vendor hashing tool failed its runtime check')
+            raise RuntimeError('The hashing tool failed its runtime check')
         probe = out / 'nand-readcheck'
         run(cross + 'gcc', '-std=c99', '-D_GNU_SOURCE', '-Os', '-static',
             '-Wall', '-Wextra', '-Werror', '-o', probe,
@@ -1045,7 +1060,9 @@ def main():
         'sdk_tree': policy['sanitized_tree'],
         'sdk_archive_sha256': policy['snapshot']['sha256'],
         'recovery_patches_sha256': {p.name: sha(p) for p in patches},
-        'baseline_rootfs_sha256': sha(stock_image()[0]), 'vendor_files_sha256': inputs,
+        'baseline_rootfs_sha256': None if own else sha(stock_image()[0]), 'vendor_files_sha256': inputs,
+        'busybox': ({**LOCK['busybox'], 'options_sha256': sha(ROOT / 'recovery/busybox-capture.config'),
+                     'binary_sha256': sha(runtime / 'bin/busybox')} if own else None),
         'toolchain': LOCK['toolchain'],
         'project_inputs_sha256': {str(p.relative_to(ROOT)): sha(p) for p in
                                  [*sorted((ROOT / 'recovery').rglob('*')), Path(__file__),

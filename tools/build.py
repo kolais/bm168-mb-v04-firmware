@@ -49,7 +49,7 @@ def download(url, path):
 
 def fetch():
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
-    for name in ('lvgl', 'inter', 'toolchain', 'toolchain_glibc', 'dropbear'):
+    for name in ('lvgl', 'inter', 'toolchain', 'toolchain_glibc', 'dropbear', 'busybox'):
         source = LOCK[name]
         path = DOWNLOADS / source['file']
         if path.exists() and sha(path) == source['sha256']:
@@ -126,6 +126,49 @@ def dropbear(work):
     run('make', '-j', str(min(os.cpu_count() or 2, 8)), 'PROGRAMS=dropbear dropbearkey scp', 'MULTI=1', 'STATIC=1',
         cwd=build, env=env, stdout=subprocess.DEVNULL)
     run(f'{cross}strip', binary)
+    stamp.write_text(want)
+    return binary
+
+
+def busybox(work):
+    """BusyBox for the capture system (recovery/init-capture), which a builder runs before
+    having any stock file: upstream's source, static with the musl toolchain, its default
+    applets less the ones that need more than the C library or this toolchain's headers."""
+    unpack('busybox', work / 'busybox')
+    unpack('toolchain', work / 'toolchain')
+    build, options = work / 'busybox-build', ROOT / 'recovery/busybox-capture.config'
+    stamp = build / '.built-from'
+    want = LOCK['busybox']['sha256'] + ' ' + sha(options) + ' ' + LOCK['toolchain']['sha256']
+    binary = build / 'busybox'
+    if binary.is_file() and stamp.is_file() and stamp.read_text() == want:
+        return binary
+    if build.exists():
+        shutil.rmtree(build)
+    shutil.copytree(work / 'busybox', build, symlinks=True)
+    make = ['make', '-C', build, 'ARCH=arm', f'CROSS_COMPILE={work / "toolchain/bin/arm-linux-"}']
+    run(*make, 'defconfig', stdout=subprocess.DEVNULL)
+    config = (build / '.config').read_text()
+    for line in options.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        name, value = line.split('=', 1)
+        config, n = re.subn(rf'^(?:# {name} is not set|{name}=.*)$',
+                            f'{name}={value}' if value != 'n' else f'# {name} is not set', config, flags=re.M)
+        if n != 1:
+            raise RuntimeError(f'busybox-capture.config: {name} is not an option of this BusyBox')
+    (build / '.config').write_text(config)
+    # Options that depend on a changed one take their defaults.
+    subprocess.run(list(map(str, make)) + ['oldconfig'], input='\n' * 400, text=True, check=True,
+                   stdout=subprocess.DEVNULL)
+    final = (build / '.config').read_text()
+    for line in options.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith('#'):
+            name, value = line.split('=', 1)
+            if (f'{name}={value}' if value != 'n' else f'# {name} is not set') not in final.splitlines():
+                raise RuntimeError(f'busybox-capture.config: {name}={value} did not hold')
+    run(*make, '-j', str(min(os.cpu_count() or 2, 8)), 'busybox', stdout=subprocess.DEVNULL)
     stamp.write_text(want)
     return binary
 
